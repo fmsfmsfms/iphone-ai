@@ -22,7 +22,8 @@
 // every call):
 //   <cwd>/mock-state.json   { mirroring, window, pos, scale, screen, resetSeq,
 //                             crashOnCall, slowMs, screenRecording, ocrFailure,
-//                             resumeDelayMs, timeScale }   (see README.md)
+//                             resumeDelayMs, signalReleaseMs, timeScale }
+//                             (see README.md)
 //   <cwd>/mock-calls.jsonl  every tools/call received ({t,name,args}), plus
 //                             lifecycle lines ({event:...} / {signal:...})
 //   <cwd>/mock-phone.json   persisted simulated phone state
@@ -260,6 +261,7 @@ function readControl() {
     screenRecording: raw.screenRecording === 'denied' ? 'denied' : 'granted',
     ocrFailure: raw.ocrFailure === true,
     resumeDelayMs: num(raw.resumeDelayMs) ?? 2000,
+    signalReleaseMs: num(raw.signalReleaseMs) ?? 0,
     // 1 = real-world input timings; the default keeps CI fast; 0 = instant.
     timeScale: num(raw.timeScale) ?? 0.25,
   };
@@ -1058,12 +1060,18 @@ for (const [signal, code] of [
   ['SIGHUP', 129],
 ]) {
   process.on(signal, () => {
-    if (touch.held) {
-      touch.held = false;
-      persist('touch', 'released held touch (signal)');
-    }
-    logLine({ signal });
-    process.exit(code);
+    const finish = () => {
+      if (touch.held) {
+        touch.held = false;
+        persist('touch', 'released held touch (signal)');
+      }
+      logLine({ signal });
+      process.exit(code);
+    };
+    // Mirroir waits (up to 2 s) for running playbacks to release before it exits.
+    const releaseMs = readControl().signalReleaseMs;
+    if (releaseMs > 0) setTimeout(finish, releaseMs);
+    else finish();
   });
 }
 

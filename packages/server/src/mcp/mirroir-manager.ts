@@ -65,6 +65,18 @@ const STABLE_UPTIME_MS = 60_000;
  * close as a crash.
  */
 const EXIT_REPORT_GRACE_MS = 1000;
+/**
+ * terminate() waits this long for Mirroir to exit on SIGTERM before closing
+ * stdin (Mirroir bounds its own signal-time input release at 2 s).
+ */
+const TERMINATE_GRACE_MS = 2000;
+
+/** Resolves when `promise` settles or after `ms`, whichever comes first. */
+async function settledWithin(promise: Promise<void>, ms: number): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([promise, new Promise<void>((resolve) => (timer = setTimeout(resolve, ms)))]);
+  clearTimeout(timer);
+}
 
 export interface MirroirManagerOptions {
   paths: AppPaths;
@@ -81,6 +93,8 @@ export interface MirroirManagerOptions {
 export class MirroirManager extends EventEmitter {
   private client: Client | null = null;
   private transport: StdioClientTransport | null = null;
+  /** Settles once the current transport's process has exited. */
+  private transportClosed: Promise<void> | null = null;
   private state: McpServerState = 'stopped';
   private pid: number | null = null;
   private version: string | null = null;
@@ -205,7 +219,14 @@ export class MirroirManager extends EventEmitter {
     const client = new Client(CLIENT_INFO, { capabilities: {} });
     this.intentionalClose = false;
 
-    transport.onclose = () => this.handleClose(transport);
+    let markClosed: () => void = () => undefined;
+    const closed = new Promise<void>((resolve) => {
+      markClosed = resolve;
+    });
+    transport.onclose = () => {
+      markClosed();
+      this.handleClose(transport);
+    };
     transport.onerror = (err) => {
       this.log.warn('MCP transport error', { error: err.message });
     };
@@ -233,6 +254,7 @@ export class MirroirManager extends EventEmitter {
 
     this.client = client;
     this.transport = transport;
+    this.transportClosed = closed;
     this.pid = transport.pid;
     this.startedAt = Date.now();
     const serverVersion = client.getServerVersion();
@@ -388,16 +410,23 @@ export class MirroirManager extends EventEmitter {
     this.flushExitReport();
     const pid = this.pid;
     const transport = this.transport;
+    const closed = this.transportClosed;
     this.intentionalClose = true;
+    let signalled = false;
     if (pid) {
       try {
         process.kill(pid, 'SIGTERM');
+        signalled = true;
       } catch {
         // already gone
       }
     }
     this.log.warn('Mirroir MCP server terminated', { reason });
     if (transport) {
+      // Let the signal path finish before closing stdin: an EOF sent with the
+      // signal is a competing shutdown, and a server that reads it first exits
+      // through its stdin path instead (seen with the mock under CPU load).
+      if (signalled && closed) await settledWithin(closed, TERMINATE_GRACE_MS);
       try {
         await transport.close();
       } catch {

@@ -103,6 +103,7 @@ steered through files in its working directory, **re-read on every tool call**:
 | `screenRecording` | `"granted"` | `"denied"` makes captures fail like Mirroir without the grant |
 | `ocrFailure` | `false` | `describe_screen` reports `(OCR FAILED — …)` |
 | `resumeDelayMs` | `2000` | the unconditional 2 s wait of `screenshot`/`describe_screen`/`press_back` when paused |
+| `signalReleaseMs` | `0` | time a termination signal spends releasing input before the exit (Mirroir waits up to 2 s for running playbacks); a stdin EOF in that window exits through the stdin path instead |
 | `timeScale` | `0.25` | multiplier for realistic input timings (1 = real-world, 0 = instant) |
 
 `<cwd>/mock-calls.jsonl`: one JSON line per `tools/call` received

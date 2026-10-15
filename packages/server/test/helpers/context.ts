@@ -44,6 +44,7 @@ export interface MockState {
   screenRecording?: 'granted' | 'denied';
   ocrFailure?: boolean;
   resumeDelayMs?: number;
+  signalReleaseMs?: number;
   timeScale?: number;
 }
 

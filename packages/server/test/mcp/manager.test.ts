@@ -156,6 +156,16 @@ describe('MirroirManager with the mock server', () => {
     expect(ctx.mirroir.isReady()).toBe(true);
   });
 
+  it('terminate() lets a slow SIGTERM release finish before closing stdin', async () => {
+    // A stdin EOF sent while Mirroir is still releasing would end it through
+    // the stdin path instead of the signal path.
+    ctx = await createDeviceContext({ mockState: { signalReleaseMs: 300 } });
+    await ctx.mirroir.terminate('test stop');
+    const log = ctx.readMockLog();
+    expect(log.some((e) => e.signal === 'SIGTERM')).toBe(true);
+    expect(log.some((e) => e.event === 'exit')).toBe(false);
+  });
+
   it('stop() closes stdin gracefully (no signal)', async () => {
     ctx = await createDeviceContext();
     await ctx.mirroir.stop();
