@@ -72,7 +72,7 @@ neither Mirroir nor the input helper can deliver any input without it.
 | Settings, conversations, tasks, approvals, workflows, activity | SQLite in the app data folder (owner-only permissions) | kept; activity retention 90 days |
 | Screenshots of AI steps / workflow runs | memory only | opt-in to store on disk (7-day retention) |
 | Typed text | activity history | length only; opt-in to log text |
-| API keys, remote passcode hash | macOS Keychain (service "iPhone AI") | — |
+| API keys, remote passcode hash | macOS Keychain (service "iPhone AI"); on Windows `secrets.json` in the data directory, encrypted for the signed-in Windows user (DPAPI) | — |
 
 Cloud AI providers (Anthropic, OpenAI) receive the on-screen text and — for vision
 models — screenshots of your phone while a task runs. The app asks you to acknowledge

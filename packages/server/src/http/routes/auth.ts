@@ -13,6 +13,7 @@ import {
   safeEqual,
   setSessionCookie,
 } from '../auth.js';
+import { isWindows, windowsSystemPath } from '../../core/windows.js';
 import { HttpError } from '../errors.js';
 import { noContent, parseBody, requireDesktop, requireSession, sessionSummary, type RouteDeps } from '../guards.js';
 import { htmlPage } from '../static-ui.js';
@@ -24,8 +25,17 @@ function userAgentOf(header: string | string[] | undefined): string | null {
 }
 
 export function openWithSystem(target: string): Promise<boolean> {
+  if (isWindows) return openInWindowsBrowser(target);
   return new Promise((resolve) => {
     execFile('/usr/bin/open', [target], { timeout: 10_000 }, (err) => resolve(!err));
+  });
+}
+
+/** Web addresses only: the macOS System Settings links have no Windows counterpart. */
+function openInWindowsBrowser(target: string): Promise<boolean> {
+  if (!/^https?:\/\//i.test(target)) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    execFile(windowsSystemPath('rundll32.exe'), ['url.dll,FileProtocolHandler', target], { timeout: 10_000 }, (err) => resolve(!err));
   });
 }
 

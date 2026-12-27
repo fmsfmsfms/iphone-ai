@@ -102,7 +102,7 @@ export interface Harness {
   /** Delay before buildProvider resolves (simulates the Keychain read). */
   setBuildDelay(ms: number): void;
   writeState(state: Record<string, unknown>): void;
-  calls(): { name?: string; args?: Record<string, unknown>; signal?: string }[];
+  calls(): { name?: string; args?: Record<string, unknown>; signal?: string; event?: string }[];
   /** The mock phone's persisted state. */
   phone(): MockPhone;
   close(): Promise<void>;
@@ -163,7 +163,7 @@ export async function createHarness(mode: ControlMode): Promise<Harness> {
       return readFileSync(file, 'utf8')
         .split('\n')
         .filter(Boolean)
-        .map((l) => JSON.parse(l) as { name?: string; args?: Record<string, unknown>; signal?: string });
+        .map((l) => JSON.parse(l) as { name?: string; args?: Record<string, unknown>; signal?: string; event?: string });
     },
     phone: () => {
       // The mock writes this file on its first state change; before that the phone is at Home.

@@ -80,7 +80,8 @@ describe('ScreenStream', () => {
     // 2 fps target → about 6 frames in ~3 s (scheduling jitter allowed).
     expect(frames.length).toBeGreaterThanOrEqual(4);
     expect(frames.length).toBeLessThanOrEqual(8);
-    expect(screenshots(c)).toBe(frames.length);
+    // One more screenshot may be on its way.
+    expect([0, 1]).toContain(screenshots(c) - frames.length);
     expect(stats).toMatchObject({ running: true, targetFps: 2, pausedReason: null, viewers: 1, consecutiveErrors: 0, lastError: null });
     expect(stats.lastFrameAt).toBeGreaterThanOrEqual(started);
 

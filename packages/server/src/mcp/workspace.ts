@@ -8,13 +8,14 @@
 // every input tool (fail-closed at both layers).
 
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
 import { ALWAYS_DENIED_TOOLS, type AppSettings } from '@iphone-ai/shared';
 
 import type { AppPaths } from '../core/paths.js';
+import { replaceFileSync } from '../core/windows.js';
 
 /** Mirroir tools that read state only. Always available; never need permission. */
 export const READONLY_TOOLS: readonly string[] = [
@@ -148,7 +149,7 @@ export function buildMirroirSettings(globalSettingsFile = path.join(homedir(), '
 function writeJsonAtomic(file: string, value: unknown): void {
   const tmp = `${file}.tmp-${process.pid}`;
   writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
-  renameSync(tmp, file);
+  replaceFileSync(tmp, file);
 }
 
 /**

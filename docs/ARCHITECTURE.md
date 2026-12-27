@@ -74,6 +74,23 @@ helper cannot start a gesture (see `device/input-helper.ts`, `shared/src/swipe.t
    deterministically → workflows run through iPhone AI's own step engine over the MCP
    session; SKILL.md is exported for compatibility.
 
+## Windows (in progress)
+
+macOS and Windows reach the iPhone in different ways, and neither uses the other's:
+
+| | macOS | Windows |
+|---|---|---|
+| iPhone connection | iPhone Mirroring + Mirroir | iPhone over USB through iPhone AI's own bridge (**not built yet**) |
+| Emergency stop during an input | SIGTERM to Mirroir | `notifications/iphone-ai/stop` to the bridge, which must handle it while a tool runs: lift held touches, exit. Its stdin is then closed, and it is killed if still running after 2 s |
+| Quit | process group SIGTERM / stdin EOF | stdin EOF |
+| Secrets | Keychain | DPAPI-encrypted `secrets.json` |
+| Images for the model | `sips` | System.Drawing through PowerShell, in memory |
+| Data directory | `~/Library/Application Support/iPhone AI` | `%LOCALAPPDATA%\iPhone AI` |
+
+The bridge will be an MCP server with Mirroir's tool names and text formats, so the policy
+engine, approvals, device lane, AI loop and workflows are shared by both platforms.
+Windows-only code is behind `isWindows` (`core/windows.ts`).
+
 ## Safety layers (defence in depth)
 
 | Layer | What it enforces |

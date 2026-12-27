@@ -62,6 +62,14 @@ export interface MockLogEntry {
   pid?: number;
 }
 
+/** Mirroir was told to release held input and exit: SIGTERM, or on Windows the stop notification. */
+export function wasTerminated(entry: MockLogEntry): boolean {
+  return process.platform === 'win32' ? entry.event === 'stop' : entry.signal === 'SIGTERM';
+}
+
+/** The variable os.homedir() follows. */
+const HOME_VARIABLE = process.platform === 'win32' ? 'USERPROFILE' : 'HOME';
+
 export interface CoreContext {
   dir: string;
   paths: AppPaths;
@@ -113,8 +121,8 @@ export function createCoreContext(options: CoreOptions = {}): CoreContext {
   const dir = makeTempDir();
   const home = path.join(dir, 'home');
   mkdirSync(home, { recursive: true });
-  const previousHome = process.env.HOME;
-  process.env.HOME = home;
+  const previousHome = process.env[HOME_VARIABLE];
+  process.env[HOME_VARIABLE] = home;
 
   const paths = resolveAppPaths({ dataDir: path.join(dir, 'data'), webDistDir: null });
   ensureAppDirectories(paths);
@@ -143,9 +151,10 @@ export function createCoreContext(options: CoreOptions = {}): CoreContext {
       } catch {
         // already closed
       }
-      if (previousHome === undefined) delete process.env.HOME;
-      else process.env.HOME = previousHome;
-      rmSync(dir, { recursive: true, force: true });
+      if (previousHome === undefined) delete process.env[HOME_VARIABLE];
+      else process.env[HOME_VARIABLE] = previousHome;
+      // Windows: a process that is just exiting still locks its working directory.
+      rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     },
   };
 }

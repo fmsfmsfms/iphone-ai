@@ -9,6 +9,11 @@
 //  • Never declare the `sampling` capability (it would make the server read
 //    our next stdin line as a sampling answer).
 //  • stdout lines can be several MB (base64 PNG) — raise maxBufferSize.
+//
+// Mirroir is macOS-only. On Windows the same tools will come from iPhone AI's
+// own bridge (iPhone over USB). Windows cannot deliver SIGTERM, only kill, so
+// the bridge is asked to stop with STOP_NOTIFICATION instead. macOS never uses
+// the bridge, and Windows never runs Mirroir.
 
 import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
@@ -22,6 +27,7 @@ import type { ActivityLog } from '../core/activity-log.js';
 import type { Logger } from '../core/logger.js';
 import type { AppPaths } from '../core/paths.js';
 import type { SettingsStore } from '../core/settings-store.js';
+import { isWindows } from '../core/windows.js';
 import { parseDoctorJson, type DoctorCheck } from './parsers.js';
 import { isMutatingTool, workspaceFingerprint, writeMirroirWorkspace } from './workspace.js';
 
@@ -51,6 +57,14 @@ export class McpTimeoutError extends Error {
     this.name = 'McpTimeoutError';
   }
 }
+
+/**
+ * Windows only: JSON-RPC notification that tells the bridge to do at once what
+ * Mirroir does on SIGTERM — interrupt the running tool, lift held touches and
+ * exit. It must be handled while a tool is running.
+ */
+export const STOP_NOTIFICATION = 'notifications/iphone-ai/stop';
+const WINDOWS_NO_BRIDGE = 'Connecting an iPhone over USB is not available in this Windows version yet.';
 
 const CLIENT_INFO = { name: 'iphone-ai', version: APP_VERSION };
 const MAX_LINE_BYTES = 64 * 1024 * 1024;
@@ -108,6 +122,7 @@ export class MirroirManager extends EventEmitter {
   /** The binary that will be launched (symlinks resolved, so Mirroir finds its own repo for version info). */
   resolveBinary(): string | null {
     if (this.opts.command) return this.opts.command.command;
+    if (isWindows) return null;
     const configured = this.opts.settings.get().connection.mirroirBinaryPath;
     if (!existsSync(configured)) return null;
     try {
@@ -167,7 +182,10 @@ export class MirroirManager extends EventEmitter {
     }
     const binary = this.resolveBinary();
     if (!binary) {
-      this.setState('binary_missing', `Mirroir binary not found at ${this.opts.settings.get().connection.mirroirBinaryPath}`);
+      this.setState(
+        'binary_missing',
+        isWindows ? WINDOWS_NO_BRIDGE : `Mirroir binary not found at ${this.opts.settings.get().connection.mirroirBinaryPath}`,
+      );
       return;
     }
     this.setState(this.restartCount > 0 ? 'restarting' : 'starting');
@@ -382,14 +400,19 @@ export class MirroirManager extends EventEmitter {
   /**
    * Immediate termination for the emergency stop: SIGTERM makes Mirroir
    * interrupt playbacks, lift held touches/keys and exit (never SIGKILL first,
-   * which would skip that cleanup).
+   * which would skip that cleanup). On Windows the bridge gets
+   * STOP_NOTIFICATION; transport.close() then closes its stdin and kills it if
+   * it has not exited within 2 s.
    */
   async terminate(reason: string): Promise<void> {
     this.flushExitReport();
     const pid = this.pid;
     const transport = this.transport;
     this.intentionalClose = true;
-    if (pid) {
+    if (isWindows) {
+      // Not awaited: a wedged bridge may never read it, and close() below still ends it.
+      transport?.send({ jsonrpc: '2.0', method: STOP_NOTIFICATION }).catch(() => undefined);
+    } else if (pid) {
       try {
         process.kill(pid, 'SIGTERM');
       } catch {

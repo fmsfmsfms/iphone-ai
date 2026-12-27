@@ -121,7 +121,7 @@ test('the ⌘. and Esc Esc shortcuts engage the stop from anywhere', async ({ pa
   const bar = statusBar(page);
   // Focus inside a text field must not swallow the emergency shortcut.
   await page.getByRole('textbox', { name: 'Text to type' }).click();
-  await page.keyboard.press('Meta+Period');
+  await page.keyboard.press('ControlOrMeta+Period');
 
   await expect(bar.getByRole('button', { name: 'Stopped — Re-arm control' })).toBeVisible();
   await expect(page.getByText('Stopped — input disabled')).toBeVisible();
@@ -168,7 +168,7 @@ test('STOP cancels a pending approval and the AI task; nothing reaches the phone
   expect(callsSince(mark).filter((c) => INPUT_TOOLS.has(c.name))).toEqual([]);
 });
 
-test('STOP during an executing input terminates Mirroir with SIGTERM and restarts it', async ({ page }) => {
+test('STOP during an executing input terminates Mirroir and restarts it', async ({ page }) => {
   await useFakeModel(page);
   await setControl(page, { mode: 'supervised' });
   // launch_app hangs for 8 s inside Mirroir before it does anything.
@@ -187,8 +187,9 @@ test('STOP during an executing input terminates Mirroir with SIGTERM and restart
   await statusBar(page).getByRole('button', { name: 'STOP AI CONTROL' }).click();
   await expect(statusBar(page).getByRole('button', { name: 'Stopped — Re-arm control' })).toBeVisible();
 
-  // Mirroir got SIGTERM (it releases held input on that signal) and was started again.
-  await expect.poll(() => readMockLog().slice(logMark).some((e) => e.signal === 'SIGTERM'), { timeout: 10_000 }).toBe(true);
+  // Mirroir got SIGTERM, on Windows the stop notification (it releases held input on either), and was started again.
+  const stopped = (e: { signal?: string; event?: string }) => (process.platform === 'win32' ? e.event === 'stop' : e.signal === 'SIGTERM');
+  await expect.poll(() => readMockLog().slice(logMark).some(stopped), { timeout: 10_000 }).toBe(true);
   await expect.poll(() => mockStarts(), { timeout: 15_000 }).toBeGreaterThan(starts);
   await expectStoppedTask(page);
 

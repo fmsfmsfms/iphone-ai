@@ -43,6 +43,7 @@ import type { EventHub } from '../core/events.js';
 import { newId } from '../core/ids.js';
 import type { Logger } from '../core/logger.js';
 import { redactToolArgs } from '../core/redact.js';
+import { isWindows } from '../core/windows.js';
 import type { SettingsStore } from '../core/settings-store.js';
 import { McpUnavailableError, type MirroirManager, type ToolCallOutcome } from '../mcp/mirroir-manager.js';
 import { buildPermissionFile } from '../mcp/workspace.js';
@@ -564,7 +565,9 @@ export class DeviceController extends EventEmitter {
           note: glideStopped
             ? 'The swipe from iPhone AI’s input helper was ended (it lifts the gesture). Input already delivered to macOS cannot be undone.'
             : inFlight
-              ? 'Mirroir was terminated with SIGTERM to release held input. Input already delivered to macOS cannot be undone.'
+              ? isWindows
+                ? 'The iPhone bridge was told to stop and release held input. Input already delivered to the iPhone cannot be undone.'
+                : 'Mirroir was terminated with SIGTERM to release held input. Input already delivered to macOS cannot be undone.'
               : 'No input was executing.',
         },
       });
@@ -968,13 +971,14 @@ export class DeviceController extends EventEmitter {
   /** Brings iPhone AI back to the front after an input tool activated iPhone Mirroring (desktop app only). */
   refocusApp(): void {
     const bundleId = process.env.IPHONE_AI_BUNDLE_ID;
-    if (!bundleId) return;
+    if (!bundleId || isWindows) return;
     const child = spawn('/usr/bin/open', ['-b', bundleId], { stdio: 'ignore', detached: false });
     child.on('error', () => undefined);
   }
 
   /** Opens Apple's iPhone Mirroring app (user request; launching it is not device input). */
   openMirroringApp(): Promise<boolean> {
+    if (isWindows) return Promise.resolve(false); // iPhone Mirroring exists only on macOS
     return new Promise((resolve) => {
       const child = spawn('/usr/bin/open', ['-a', 'iPhone Mirroring'], { stdio: 'ignore' });
       child.on('error', () => resolve(false));

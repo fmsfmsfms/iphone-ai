@@ -1,7 +1,7 @@
 // Filesystem locations used by the backend.
 //
-// Production: ~/Library/Application Support/iPhone AI
-// Development: <repo>/.data (or IPHONE_AI_DATA_DIR)
+// Production: ~/Library/Application Support/iPhone AI (Windows: %LOCALAPPDATA%\iPhone AI)
+// Development: <repo>/.data (Windows: %LOCALAPPDATA%\iPhone AI Dev), or IPHONE_AI_DATA_DIR
 //
 // Mirroir is always launched with `cwd = mirroirWorkspace`, so the
 // project-local `.mirroir-mcp/permissions.json` written there applies to it
@@ -18,6 +18,8 @@ export interface AppPaths {
   logFile: string;
   screenshotsDir: string;
   exportsDir: string;
+  /** Encrypted API keys on Windows (macOS keeps them in the Keychain). */
+  secretsFile: string;
   mirroirWorkspace: string;
   mirroirConfigDir: string;
   mirroirPermissionsFile: string;
@@ -27,11 +29,17 @@ export interface AppPaths {
   webDistDir: string | null;
 }
 
+/** Where the app keeps its data unless IPHONE_AI_DATA_DIR says otherwise. */
+export function defaultDataDir(platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env): string {
+  if (platform === 'win32') {
+    // Local, not Roaming: the keys are encrypted for this computer only.
+    return path.win32.join(env.LOCALAPPDATA ?? path.win32.join(homedir(), 'AppData', 'Local'), 'iPhone AI');
+  }
+  return path.join(homedir(), 'Library', 'Application Support', 'iPhone AI');
+}
+
 export function resolveAppPaths(options: { dataDir?: string; webDistDir?: string | null } = {}): AppPaths {
-  const dataDir =
-    options.dataDir ??
-    process.env.IPHONE_AI_DATA_DIR ??
-    path.join(homedir(), 'Library', 'Application Support', 'iPhone AI');
+  const dataDir = options.dataDir ?? process.env.IPHONE_AI_DATA_DIR ?? defaultDataDir();
   const logsDir = path.join(dataDir, 'logs');
   const mirroirWorkspace = path.join(dataDir, 'mirroir-workspace');
   const mirroirConfigDir = path.join(mirroirWorkspace, '.mirroir-mcp');
@@ -42,6 +50,7 @@ export function resolveAppPaths(options: { dataDir?: string; webDistDir?: string
     logFile: path.join(logsDir, 'iphone-ai.log'),
     screenshotsDir: path.join(dataDir, 'screenshots'),
     exportsDir: path.join(dataDir, 'exports'),
+    secretsFile: path.join(dataDir, 'secrets.json'),
     mirroirWorkspace,
     mirroirConfigDir,
     mirroirPermissionsFile: path.join(mirroirConfigDir, 'permissions.json'),
@@ -51,7 +60,11 @@ export function resolveAppPaths(options: { dataDir?: string; webDistDir?: string
   };
 }
 
-/** Creates every directory with owner-only permissions (data may include screenshots). */
+/**
+ * Creates every directory with owner-only permissions (data may include
+ * screenshots). Windows ignores the mode: the user's profile folder is already
+ * closed to other users.
+ */
 export function ensureAppDirectories(paths: AppPaths): void {
   for (const dir of [
     paths.dataDir,

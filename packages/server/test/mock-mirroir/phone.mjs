@@ -192,7 +192,16 @@ export class Phone {
   save(file) {
     const tmp = `${file}.tmp-${process.pid}`;
     writeFileSync(tmp, `${JSON.stringify(this.state, null, 2)}\n`);
-    renameSync(tmp, file);
+    // Windows refuses to replace a file while the other process reads it.
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        renameSync(tmp, file);
+        return;
+      } catch (err) {
+        if (process.platform !== 'win32' || attempt === 20) throw err;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+      }
+    }
   }
 
   get screenId() {

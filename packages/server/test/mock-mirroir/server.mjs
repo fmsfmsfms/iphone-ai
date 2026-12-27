@@ -461,7 +461,7 @@ function skillFiles() {
         continue;
       }
       if (isDir) walk(full);
-      else if (entry.endsWith('.md') || entry.endsWith('.yaml')) out.push({ full, rel: path.relative(root, full) });
+      else if (entry.endsWith('.md') || entry.endsWith('.yaml')) out.push({ full, rel: path.relative(root, full).split(path.sep).join('/') });
     }
   };
   walk(root);
@@ -1024,6 +1024,8 @@ function visibleTools() {
 
 async function callTool(name, rawArgs) {
   const args = isObject(rawArgs) ? rawArgs : {};
+  // Read before the call is logged: tests change the state once they see the log line.
+  const control = readControl();
   logLine({ name, args });
   if (!known.has(name)) {
     const error = new Error(`Unknown tool: ${name}`);
@@ -1033,7 +1035,6 @@ async function callTool(name, rawArgs) {
   const permission = checkTool(name);
   if (!permission.allowed) return fail(permission.reason);
 
-  const control = readControl();
   if (control.crashOnCall === name) crash('Fatal error: Unexpectedly found nil while implicitly unwrapping an Optional value');
   const slow = num(control.slowMs[name]);
   if (slow) await sleep(slow);
@@ -1065,6 +1066,21 @@ for (const [signal, code] of [
     logLine({ signal });
     process.exit(code);
   });
+}
+
+// Windows cannot deliver SIGTERM; iPhone AI sends its bridge this notification
+// instead (STOP_NOTIFICATION in src/mcp/mirroir-manager.ts). The real Mirroir
+// does not know it, so the mock only answers it on Windows.
+if (process.platform === 'win32') {
+  server.fallbackNotificationHandler = async ({ method }) => {
+    if (method !== 'notifications/iphone-ai/stop') return;
+    if (touch.held) {
+      touch.held = false;
+      persist('touch', 'released held touch (stop notification)');
+    }
+    logLine({ event: 'stop' });
+    process.exit(143);
+  };
 }
 
 process.stdin.on('end', () => {

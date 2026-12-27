@@ -56,7 +56,7 @@ writeFileSync(
 try {
   const lock = rel('src-tauri/Cargo.lock');
   const text = readFileSync(lock, 'utf8');
-  writeFileSync(lock, text.replace(/(name = "iphone-ai"\nversion = ")\d+\.\d+\.\d+(")/, `$1${to}$2`));
+  writeFileSync(lock, text.replace(/(name = "iphone-ai"\r?\nversion = ")\d+\.\d+\.\d+(")/, `$1${to}$2`));
 } catch {
   // no lockfile yet
 }

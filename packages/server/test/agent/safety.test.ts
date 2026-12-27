@@ -460,7 +460,7 @@ describe('screenshots sent to the model (robustness#6)', () => {
     ).filter((c): c is { type: 'image'; mimeType: string; data: string } => c.type === 'image');
     expect(images.length).toBe(30);
     for (const image of images.slice(0, 2)) {
-      if (process.platform === 'darwin') {
+      if (process.platform === 'darwin' || process.platform === 'win32') {
         expect(image.mimeType).toBe('image/jpeg');
         const dims = jpegDimensions(Buffer.from(image.data, 'base64'))!;
         expect(Math.max(dims.width, dims.height)).toBeLessThanOrEqual(1400);

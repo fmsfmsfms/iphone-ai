@@ -1,4 +1,5 @@
-// Secret storage backed by the macOS login Keychain via /usr/bin/security.
+// Secret storage backed by the macOS login Keychain via /usr/bin/security
+// (Windows: dpapi-secrets.ts).
 //
 // Secrets are written through `security -i` on stdin, hex-encoded with -X,
 // so they never appear in a process argument list (visible to `ps`).
@@ -42,7 +43,7 @@ function run(args: string[], stdin?: string): Promise<{ code: number; stdout: st
   });
 }
 
-function assertAccount(account: string): void {
+export function assertAccount(account: string): void {
   if (!/^[A-Za-z0-9:._-]{1,100}$/.test(account)) {
     throw new Error(`Invalid keychain account name: ${account}`);
   }

@@ -3,11 +3,14 @@
 // Environment (set by the Tauri shell or scripts/dev.mjs):
 //   IPHONE_AI_PORT            port for the local listener (0 = random; default 47823)
 //   IPHONE_AI_DESKTOP_TOKEN   per-launch secret for the desktop window login
-//   IPHONE_AI_DATA_DIR        data directory (default ~/Library/Application Support/iPhone AI)
+//   IPHONE_AI_DATA_DIR        data directory (default ~/Library/Application Support/iPhone AI,
+//                             on Windows %LOCALAPPDATA%\iPhone AI)
 //   IPHONE_AI_WEB_DIST        built UI to serve (optional)
 //   IPHONE_AI_LOG_FILE        log file (default <data>/logs/iphone-ai.log)
 //   IPHONE_AI_BUNDLE_ID       set by the desktop app; enables re-focusing it and
 //                             exiting when the app closes our stdin
+//   IPHONE_AI_EXIT_WITH_STDIN  "1": exit when our stdin closes, without the desktop app
+//                             (scripts/dev.mjs on Windows, which has no SIGTERM)
 //   IPHONE_AI_CLAUDE_CODE_BIN bundled Claude Code binary (Claude Agent SDK provider)
 //   IPHONE_AI_CAPTURE_BIN     bundled ScreenCaptureKit live capture helper (iphone-ai-capture);
 //                             in development <repo>/src-tauri/binaries/iphone-ai-capture-<arch>-apple-darwin
@@ -34,6 +37,7 @@ import { newId } from './core/ids.js';
 import { createLogger } from './core/logger.js';
 import { ensureAppDirectories, resolveAppPaths } from './core/paths.js';
 import type { AppContext } from './core/services.js';
+import { isWindows } from './core/windows.js';
 import { SettingsStore } from './core/settings-store.js';
 import { Database } from './db/database.js';
 import { DeviceController } from './device/device-controller.js';
@@ -44,7 +48,8 @@ import { startLocalServer } from './http/server.js';
 import { MirroirManager } from './mcp/mirroir-manager.js';
 import { ApprovalBroker } from './policy/approvals.js';
 import { RemoteAccessService } from './remote/remote-access.js';
-import { KeychainSecretStore, MemorySecretStore, providerSecretAccount } from './security/secrets.js';
+import { DpapiSecretStore } from './security/dpapi-secrets.js';
+import { KeychainSecretStore, MemorySecretStore, providerSecretAccount, type SecretStore } from './security/secrets.js';
 
 const VERSION = APP_VERSION;
 
@@ -57,6 +62,11 @@ function defaultWebDist(): string | null {
   } catch {
     return null;
   }
+}
+
+function createSecretStore(secretsFile: string, mock: boolean): SecretStore {
+  if (mock || process.env.IPHONE_AI_SECRETS === 'memory') return new MemorySecretStore();
+  return isWindows ? new DpapiSecretStore(secretsFile) : new KeychainSecretStore();
 }
 
 async function main(): Promise<void> {
@@ -75,9 +85,9 @@ async function main(): Promise<void> {
   const hub = new EventHub();
   const activity = new ActivityLog(db, hub, sessionId);
   const mockServer = process.env.IPHONE_AI_MIRROIR_MOCK ?? null;
-  const secrets = process.env.IPHONE_AI_SECRETS === 'memory' || mockServer ? new MemorySecretStore() : new KeychainSecretStore();
+  const secrets = createSecretStore(paths.secretsFile, Boolean(mockServer));
 
-  // Keep the hasApiKey flags in sync with the Keychain (keys may have been removed outside the app).
+  // Keep the hasApiKey flags in sync with the secret store (keys may have been removed outside the app).
   const flags = new Map<string, boolean>();
   for (const provider of settings.get().ai.providers) {
     flags.set(provider.id, await secrets.has(providerSecretAccount(provider.id)).catch(() => false));
@@ -206,10 +216,16 @@ async function main(): Promise<void> {
   process.on('exit', () => live.killNow());
   process.on('SIGTERM', () => void shutdown('SIGTERM'));
   process.on('SIGINT', () => void shutdown('SIGINT'));
-  if (process.env.IPHONE_AI_BUNDLE_ID) {
+  if (isWindows) {
+    // Windows has no SIGTERM; these arrive when the console window closes or on Ctrl-Break.
+    process.on('SIGHUP', () => void shutdown('console closed'));
+    process.on('SIGBREAK', () => void shutdown('SIGBREAK'));
+  }
+  if (process.env.IPHONE_AI_BUNDLE_ID || process.env.IPHONE_AI_EXIT_WITH_STDIN === '1') {
     // The desktop app keeps our stdin open; EOF means it quit or crashed.
-    process.stdin.on('end', () => void shutdown('desktop app closed'));
-    process.stdin.on('close', () => void shutdown('desktop app closed'));
+    const reason = process.env.IPHONE_AI_BUNDLE_ID ? 'desktop app closed' : 'stdin closed';
+    process.stdin.on('end', () => void shutdown(reason));
+    process.stdin.on('close', () => void shutdown(reason));
     process.stdin.resume();
   }
 }

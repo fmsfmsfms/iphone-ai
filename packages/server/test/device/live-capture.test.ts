@@ -293,8 +293,9 @@ describe('LiveCapture lifecycle (fake helper)', () => {
       source: 'screencapturekit',
       pxPerPt: 1.7805,
     });
-    expect(latest.meta.receivedAt).toBeGreaterThanOrEqual(latest.meta.capturedAt);
-    expect(latest.meta.latencyMs).toBe(latest.meta.receivedAt - latest.meta.capturedAt);
+    // The clocks of two Windows processes can disagree by a millisecond.
+    expect(latest.meta.receivedAt).toBeGreaterThanOrEqual(latest.meta.capturedAt - (process.platform === 'win32' ? 2 : 0));
+    expect(latest.meta.latencyMs).toBe(Math.max(0, latest.meta.receivedAt - latest.meta.capturedAt));
     expect(latest.windowPt).toEqual({ width: 410, height: 898 });
     // Sequence numbers come from the device's shared frame counter.
     expect(s.frames.map((f) => f.seq)).toEqual(s.frames.map((_, i) => i + 1));
@@ -454,7 +455,9 @@ describe('LiveCapture lifecycle (fake helper)', () => {
     await waitFor(() => s.helper.starts().length >= 2, { timeoutMs: 5000, message: 'stalled helper not restarted' });
     // The first one was told to stop (stop command, EOF and SIGTERM at once) and exited.
     const firstPid = s.helper.starts()[0]!.pid;
-    expect(s.helper.log().some((e) => e.pid === firstPid && e.event === 'exit')).toBe(true);
+    // Windows ends it on the spot instead of delivering SIGTERM, so there it logs no exit line.
+    if (process.platform === 'win32') expect(() => process.kill(firstPid!, 0)).toThrow();
+    else expect(s.helper.log().some((e) => e.pid === firstPid && e.event === 'exit')).toBe(true);
     expect(s.live.stats().error).toMatch(/no frame within/);
   });
 

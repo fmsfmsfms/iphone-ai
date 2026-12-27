@@ -9,7 +9,7 @@ import { McpTimeoutError, McpUnavailableError } from '../../src/mcp/mirroir-mana
 import { isPermissionDenial, parseDescribeScreen, parseStatus } from '../../src/mcp/parsers.js';
 import { MANUAL_TOOLS, READONLY_TOOLS } from '../../src/mcp/workspace.js';
 import { base64PngDimensions } from '../../src/device/png.js';
-import { createDeviceContext, waitFor, type DeviceContext } from '../helpers/context.js';
+import { createDeviceContext, waitFor, wasTerminated, type DeviceContext } from '../helpers/context.js';
 
 let ctx: DeviceContext | null = null;
 
@@ -145,11 +145,11 @@ describe('MirroirManager with the mock server', () => {
     expect((await ctx.mirroir.call('get_orientation')).text).toBe('Orientation: portrait (window: 410x898)');
   });
 
-  it('terminate() sends SIGTERM (Mirroir releases held input) and stops', async () => {
+  it('terminate() sends SIGTERM (Windows: the stop notification) so held input is released, and stops', async () => {
     ctx = await createDeviceContext();
     await ctx.mirroir.terminate('test stop');
     expect(ctx.mirroir.info()).toMatchObject({ state: 'stopped', lastError: 'test stop', pid: null, tools: [] });
-    await waitFor(() => ctx!.readMockLog().some((e) => e.signal === 'SIGTERM'), { message: 'mock never saw SIGTERM' });
+    await waitFor(() => ctx!.readMockLog().some(wasTerminated), { message: 'mock never saw the stop' });
     await expect(ctx.mirroir.call('status')).rejects.toBeInstanceOf(McpUnavailableError);
 
     await ctx.mirroir.start();
@@ -161,7 +161,7 @@ describe('MirroirManager with the mock server', () => {
     await ctx.mirroir.stop();
     expect(ctx.mirroir.info().state).toBe('stopped');
     await waitFor(() => ctx!.readMockLog().some((e) => e.event === 'exit'));
-    expect(ctx.readMockLog().some((e) => e.signal)).toBe(false);
+    expect(ctx.readMockLog().some((e) => e.signal || e.event === 'stop')).toBe(false);
   });
 
   it('times out a wedged call, terminates Mirroir and restarts it', async () => {
@@ -170,7 +170,7 @@ describe('MirroirManager with the mock server', () => {
     const started = Date.now();
     await expect(ctx.mirroir.call('status', {}, { timeoutMs: 300 })).rejects.toBeInstanceOf(McpTimeoutError);
     expect(Date.now() - started).toBeLessThan(4000);
-    await waitFor(() => ctx!.readMockLog().some((e) => e.signal === 'SIGTERM'), { message: 'no SIGTERM after timeout' });
+    await waitFor(() => ctx!.readMockLog().some(wasTerminated), { message: 'no stop after timeout' });
 
     ctx.writeMockState({ slowMs: {} });
     await waitFor(() => ctx!.mirroir.isReady(), { timeoutMs: 15000 });
@@ -198,8 +198,10 @@ describe('MirroirManager with the mock server', () => {
     expect(manager.resolveBinary()).toBeNull();
     await manager.start();
     expect(manager.info().state).toBe('binary_missing');
-    expect(manager.info().lastError).toContain('/nonexistent/iphone-ai-test/mirroir');
-    await expect(manager.call('status')).rejects.toThrow(/not found/);
+    // Mirroir never runs on Windows, whatever the setting says.
+    const reason = process.platform === 'win32' ? /not available in this Windows version/ : /not found at \/nonexistent\/iphone-ai-test\/mirroir/;
+    expect(manager.info().lastError).toMatch(reason);
+    await expect(manager.call('status')).rejects.toThrow(reason);
     expect(await manager.runDoctor()).toBeNull();
   });
 });

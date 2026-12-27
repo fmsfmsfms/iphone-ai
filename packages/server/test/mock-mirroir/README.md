@@ -51,6 +51,9 @@ binary (see the research notes referenced in `docs/ARCHITECTURE.md`):
   143 / 130 / 129; stdin EOF lets the running tool finish and exits 0;
   `screenshot settle_ms ≥ 4294968` crashes (exit 133) like Mirroir's UInt32
   overflow trap.
+  On Windows, which cannot deliver signals, the stop notification iPhone AI sends its
+  bridge (`notifications/iphone-ai/stop`) does the same (exit 143, logged as
+  `{"event":"stop"}`).
 - **Screenshots**: real PNGs from a tiny encoder (`png.mjs`, zlib + CRC32):
   RGBA, the window at 2x (820x1796 for 410x898 pt) with transparent rounded
   corners, coloured blocks at every element. Frames are deterministic for a

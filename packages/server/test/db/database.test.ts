@@ -73,7 +73,8 @@ describe('Database', () => {
     try {
       expect(db.get<{ journal_mode: string }>('PRAGMA journal_mode')?.journal_mode).toBe('wal');
       expect(db.get<{ foreign_keys: number }>('PRAGMA foreign_keys')?.foreign_keys).toBe(1);
-      expect(statSync(file).mode & 0o777).toBe(0o600);
+      // Windows has no owner-only mode; there the user's profile folder protects the file.
+      if (process.platform !== 'win32') expect(statSync(file).mode & 0o777).toBe(0o600);
     } finally {
       db.close();
     }

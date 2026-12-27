@@ -9,7 +9,7 @@
 // ~/.mirroir-mcp, and secrets stay in memory (mock mode). Both processes run
 // in their own process groups; global-teardown.ts stops them.
 
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -24,6 +24,10 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 function baseEnv(home: string): NodeJS.ProcessEnv {
   const keep = ['PATH', 'USER', 'LOGNAME', 'SHELL', 'TERM', 'TMPDIR', 'LANG', 'LC_ALL'];
   const env: NodeJS.ProcessEnv = { HOME: home };
+  if (process.platform === 'win32') {
+    keep.push('SystemRoot', 'SystemDrive', 'windir', 'TEMP', 'TMP', 'APPDATA', 'LOCALAPPDATA');
+    env.USERPROFILE = home; // what os.homedir() follows on Windows
+  }
   for (const key of keep) if (process.env[key] !== undefined) env[key] = process.env[key];
   return env;
 }
@@ -58,6 +62,7 @@ function startProcess(args: string[], options: { cwd: string; env: NodeJS.Proces
       env: options.env,
       // Own process group: teardown signals the whole group (tsx's child, the mock Mirroir).
       detached: true,
+      windowsHide: true,
       stdio: ['ignore', fd, fd],
     });
     child.unref();
@@ -68,6 +73,11 @@ function startProcess(args: string[], options: { cwd: string; env: NodeJS.Proces
 }
 
 export function killGroup(pid: number, signal: NodeJS.Signals): void {
+  if (process.platform === 'win32') {
+    // No process groups or signals: end the process and everything it started.
+    spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+    return;
+  }
   try {
     process.kill(-pid, signal);
   } catch {

@@ -128,3 +128,23 @@ pnpm typecheck
 
 In development the data directory is `./.data` and macOS permissions apply to the
 terminal app that runs `pnpm dev`.
+
+### Windows (in progress)
+
+The backend, the web UI, `pnpm dev` and all automated tests run on Windows. **Controlling an
+iPhone from Windows is not available yet**, and neither is the Windows desktop app: both are
+the next steps of the port. The macOS version is not affected; it keeps using iPhone
+Mirroring and Mirroir.
+
+To try the UI on Windows with the simulated phone from the tests (PowerShell):
+
+```powershell
+$env:IPHONE_AI_MIRROIR_MOCK = "$PWD\packages\server\test\mock-mirroir\server.mjs"
+pnpm dev
+```
+
+- The development data directory is `%LOCALAPPDATA%\iPhone AI Dev`, outside the repository, so
+  that a OneDrive-synced folder never uploads the database, screenshots or keys.
+- If port 5173 is taken, the UI moves to the next free port; open the address it prints.
+- `E2E_BROWSER_CHANNEL=chrome` (or `msedge`) runs `pnpm test:e2e` in the installed browser
+  instead of Playwright's own.

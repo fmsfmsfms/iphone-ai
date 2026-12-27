@@ -208,7 +208,9 @@ function defaultDevOrigins(): string[] {
   const fromEnv = process.env.IPHONE_AI_DEV_ORIGINS;
   if (fromEnv !== undefined) return fromEnv.split(',');
   if (process.env.NODE_ENV === 'production') return [];
-  return ['http://localhost:5173', 'http://127.0.0.1:5173'];
+  // scripts/dev.mjs sets the port when 5173 is taken.
+  const port = /^\d{1,5}$/.exec(process.env.IPHONE_AI_WEB_PORT ?? '')?.[0] ?? '5173';
+  return [`http://localhost:${port}`, `http://127.0.0.1:${port}`];
 }
 
 /**

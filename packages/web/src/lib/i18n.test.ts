@@ -6,7 +6,7 @@ import '../pages/automations/messages';
 import '../pages/dashboard/messages';
 import '../pages/live/messages';
 import '../pages/settings/messages';
-import { getCatalog, registerMessages, setLanguage, t, translate } from './i18n';
+import { getCatalog, platformShortcuts, registerMessages, setLanguage, t, translate } from './i18n';
 
 afterEach(() => setLanguage('en'));
 
@@ -32,6 +32,17 @@ describe('translate', () => {
     registerMessages('demo', { en: { hello: 'Hello {name}' }, ar: { hello: 'مرحبًا {name}' } });
     expect(translate('en', 'demo.hello', { name: 'Faisal' })).toBe('Hello Faisal');
     expect(translate('ar', 'demo.hello', { name: 'فيصل' })).toBe('مرحبًا فيصل');
+  });
+});
+
+describe('platformShortcuts', () => {
+  it('names the shortcut that works on this computer', () => {
+    const en = getCatalog('en')['mode.confirm.stopHint']!;
+    const ar = getCatalog('ar')['mode.confirm.stopHint']!;
+    expect(platformShortcuts(en, 'en', true)).toBe(en);
+    expect(platformShortcuts(ar, 'ar', true)).toBe(ar);
+    expect(platformShortcuts(en, 'en', false)).toBe('You can press STOP (Ctrl+.) at any time to halt AI control.');
+    expect(platformShortcuts(ar, 'ar', false)).toContain('(\u2066Ctrl+.\u2069)');
   });
 });
 

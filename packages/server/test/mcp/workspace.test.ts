@@ -169,8 +169,11 @@ describe('writeMirroirWorkspace / workspaceFingerprint', () => {
     expect(permissions.allow).toEqual([]);
     const mirroirSettings = JSON.parse(readFileSync(paths.mirroirSettingsFile, 'utf8')) as Record<string, unknown>;
     expect(mirroirSettings).toMatchObject({ keyboardLayout: 'German', screenDescriberMode: 'ocr' });
-    expect(statSync(paths.mirroirPermissionsFile).mode & 0o777).toBe(0o600);
-    expect(statSync(paths.mirroirSettingsFile).mode & 0o777).toBe(0o600);
+    // Windows has no owner-only mode; there the user's profile folder protects the files.
+    if (process.platform !== 'win32') {
+      expect(statSync(paths.mirroirPermissionsFile).mode & 0o777).toBe(0o600);
+      expect(statSync(paths.mirroirSettingsFile).mode & 0o777).toBe(0o600);
+    }
   });
 
   it('changes when the control mode, manual switch, blocked apps or global keys change', () => {

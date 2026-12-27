@@ -11,6 +11,7 @@
 import { I18nProvider } from '@heroui/react';
 import { useLayoutEffect, useMemo, useSyncExternalStore, type ReactNode } from 'react';
 
+import { isMac } from './hotkeys';
 import { arMessages, enMessages } from './messages';
 
 export type Language = 'en' | 'ar';
@@ -81,6 +82,15 @@ function interpolate(template: string, vars: MessageVars | undefined, language: 
   });
 }
 
+/**
+ * Messages write shortcuts the Mac way (⌘.). Elsewhere the same shortcut uses
+ * Ctrl; the isolate marks keep "Ctrl+." readable inside right-to-left text.
+ */
+export function platformShortcuts(text: string, language: Language, mac: boolean = isMac): string {
+  if (mac || !text.includes('⌘')) return text;
+  return text.replace(/⌘(\S)/g, language === 'ar' ? '\u2066Ctrl+$1\u2069' : 'Ctrl+$1');
+}
+
 /** Translates `key` in the current language (falls back to English, then to the key). */
 export function t(key: string, vars?: MessageVars): string {
   return translate(currentLanguage, key, vars);
@@ -102,7 +112,7 @@ export function translate(language: Language, key: string, vars?: MessageVars): 
     if (import.meta.env.DEV) console.warn(`[i18n] missing message "${key}"`);
     return key;
   }
-  return interpolate(template, vars, language);
+  return interpolate(platformShortcuts(template, language), vars, language);
 }
 
 export function getLanguage(): Language {
