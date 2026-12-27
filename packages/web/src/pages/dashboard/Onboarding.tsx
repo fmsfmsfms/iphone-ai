@@ -15,7 +15,7 @@ import { ControlModeSelector } from '../../app/ControlModeSelector';
 import { Panel } from '../../components/Panel';
 import { checkConnection, openMirroring, refreshScreen, restartMirroir } from '../../components/phone/phone-actions';
 import { api, type ClaudeCodeStatus, type SettingsPane } from '../../lib/api';
-import { providerReadiness } from '../../lib/device-state';
+import { providerReadiness, usbReason } from '../../lib/device-state';
 import { useI18n } from '../../lib/i18n';
 import { navigate } from '../../lib/router';
 import { notifyError, updateSettings, useAppStore, useCanControl, useIsLocal } from '../../state/store';
@@ -149,23 +149,45 @@ export function useOnboardingItems(): { items: OnboardingItem[]; loading: boolea
   const mode = settings.permissions.controlMode;
   const modeDone = settings.general.onboardingCompleted;
 
+  // Windows: one USB connection instead of Mirroir, iPhone Mirroring and the macOS permissions.
+  const connectionItems: OnboardingItem[] = server.usb
+    ? [
+        {
+          id: 'usb',
+          title: t('dashboard.onboarding.usb.title'),
+          detail:
+            mirroring === 'connected'
+              ? t('dashboard.onboarding.usb.done')
+              : usbReason(status.mirroring.rawStatus) || t('dashboard.onboarding.mirroring.unknown'),
+          done: mirroring === 'connected',
+          busy: mirroring === 'unknown',
+          action:
+            mirroring === 'connected'
+              ? null
+              : button('usb', t('viewer.checkAgain'), <ArrowsRotateRight className="size-3.5" />, run('usb', checkConnection)),
+        },
+      ]
+    : [
+        { id: 'mcp', title: t('dashboard.onboarding.mcp.title'), detail: mcpDetail, done: server.state === 'ready', busy: server.state === 'starting' || server.state === 'restarting', action: mcpAction },
+        { id: 'mirroring', title: t('dashboard.onboarding.mirroring.title'), detail: mirroringDetail, done: mirroring === 'connected', busy: mirroring === 'unknown', action: mirroringAction },
+        {
+          id: 'screen-recording',
+          title: t('dashboard.onboarding.screenRecording.title'),
+          detail: sr ? t('dashboard.onboarding.screenRecording.done') : t('dashboard.onboarding.screenRecording.todo'),
+          done: sr,
+          action: sr ? null : paneButton('screen-recording', 'screen-recording'),
+        },
+        {
+          id: 'accessibility',
+          title: t('dashboard.onboarding.accessibility.title'),
+          detail: ax ? t('dashboard.onboarding.accessibility.done') : t('dashboard.onboarding.accessibility.todo'),
+          done: ax,
+          action: ax ? null : paneButton('accessibility', 'accessibility'),
+        },
+      ];
+
   const items: OnboardingItem[] = [
-    { id: 'mcp', title: t('dashboard.onboarding.mcp.title'), detail: mcpDetail, done: server.state === 'ready', busy: server.state === 'starting' || server.state === 'restarting', action: mcpAction },
-    { id: 'mirroring', title: t('dashboard.onboarding.mirroring.title'), detail: mirroringDetail, done: mirroring === 'connected', busy: mirroring === 'unknown', action: mirroringAction },
-    {
-      id: 'screen-recording',
-      title: t('dashboard.onboarding.screenRecording.title'),
-      detail: sr ? t('dashboard.onboarding.screenRecording.done') : t('dashboard.onboarding.screenRecording.todo'),
-      done: sr,
-      action: sr ? null : paneButton('screen-recording', 'screen-recording'),
-    },
-    {
-      id: 'accessibility',
-      title: t('dashboard.onboarding.accessibility.title'),
-      detail: ax ? t('dashboard.onboarding.accessibility.done') : t('dashboard.onboarding.accessibility.todo'),
-      done: ax,
-      action: ax ? null : paneButton('accessibility', 'accessibility'),
-    },
+    ...connectionItems,
     {
       id: 'provider',
       title: t('dashboard.onboarding.provider.title'),

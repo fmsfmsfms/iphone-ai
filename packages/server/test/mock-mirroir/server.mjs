@@ -1069,7 +1069,7 @@ for (const [signal, code] of [
 }
 
 // Windows cannot deliver SIGTERM; iPhone AI sends its bridge this notification
-// instead (STOP_NOTIFICATION in src/mcp/mirroir-manager.ts). The real Mirroir
+// instead (STOP_NOTIFICATION in src/mcp/stop-notification.ts). The real Mirroir
 // does not know it, so the mock only answers it on Windows.
 if (process.platform === 'win32') {
   server.fallbackNotificationHandler = async ({ method }) => {

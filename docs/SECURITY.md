@@ -16,6 +16,16 @@ phone that you did not allow, and so that you can always stop it.
 - **No screenshots stored**; typed text is logged only as a character count.
 - **Local only**: the backend listens on `127.0.0.1`; remote access is off.
 
+## Windows: iPhone over USB
+
+- iPhone AI on Windows is **view only**: it has no code that sends a tap, a swipe or text.
+- Everything stays on this PC and the cable. Only Apple's USB service on `127.0.0.1` is
+  contacted, never a network address.
+- **WebDriverAgent itself can control the iPhone and asks for no password.** It is a separate
+  app that you install and start. Start it with `USE_IP=127.0.0.1` (see SETUP) so that it is
+  not offered to the Wi-Fi network, and quit it when you are done. While it runs, other
+  programs on this PC could also use it over the cable.
+
 ## Layers of protection
 
 1. **Mirroir's fail-closed permission file** — written by iPhone AI into its own

@@ -15,6 +15,7 @@ import type { DeviceStatus, StreamStats } from '@iphone-ai/shared';
 import { Button, Spinner } from '@heroui/react';
 import { useState, type ReactNode } from 'react';
 
+import { usbReason } from '../../lib/device-state';
 import { useI18n } from '../../lib/i18n';
 import { navigate } from '../../lib/router';
 import { PermissionBanner } from '../PermissionBanner';
@@ -26,6 +27,8 @@ export type ViewerBlock =
   | { kind: 'not_running' }
   | { kind: 'no_window'; accessibilityGranted: boolean }
   | { kind: 'paused' }
+  /** Windows: the iPhone is on a USB cable; `status` says what is missing. */
+  | { kind: 'usb'; status: string }
   | { kind: 'screen_recording' }
   | { kind: 'unknown'; rawStatus: string; error: boolean }
   | { kind: 'waiting'; pausedReason: string | null };
@@ -35,6 +38,9 @@ export function viewerBlock(status: DeviceStatus | null, stream: StreamStats | n
   if (!status) return { kind: 'loading' };
   if (status.server.state !== 'ready') {
     return { kind: 'mcp', state: status.server.state, binaryPath: status.server.binaryPath, lastError: status.server.lastError };
+  }
+  if (status.server.usb && status.mirroring.state !== 'connected' && status.mirroring.state !== 'unknown') {
+    return { kind: 'usb', status: status.mirroring.rawStatus };
   }
   switch (status.mirroring.state) {
     case 'not_running':
@@ -181,6 +187,22 @@ export function ViewerOverlay({ block, compact, canControl }: OverlayProps) {
           body={block.accessibilityGranted ? t('viewer.block.noWindow.bodyGranted') : t('viewer.block.noWindow.body')}
         >
           {!compact && !block.accessibilityGranted ? <PermissionBanner panes={['accessibility']} compact className="w-full bg-black/40" /> : null}
+          <Button size={size} variant="secondary" isPending={busy === 'check'} onPress={() => void run('check', checkConnection)}>
+            <ArrowsRotateRight className="size-3.5" />
+            {t('viewer.checkAgain')}
+          </Button>
+        </Shell>
+      );
+
+    case 'usb':
+      return (
+        <Shell
+          compact={compact}
+          tone="warning"
+          icon={<PlugConnection />}
+          title={t('viewer.block.usb.title')}
+          body={<span dir="ltr">{usbReason(block.status)}</span>}
+        >
           <Button size={size} variant="secondary" isPending={busy === 'check'} onPress={() => void run('check', checkConnection)}>
             <ArrowsRotateRight className="size-3.5" />
             {t('viewer.checkAgain')}

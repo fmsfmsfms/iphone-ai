@@ -80,16 +80,32 @@ macOS and Windows reach the iPhone in different ways, and neither uses the other
 
 | | macOS | Windows |
 |---|---|---|
-| iPhone connection | iPhone Mirroring + Mirroir | iPhone over USB through iPhone AI's own bridge (**not built yet**) |
+| iPhone connection | iPhone Mirroring + Mirroir | iPhone over USB through iPhone AI's own bridge (`packages/server/src/bridge`), **view only** |
 | Emergency stop during an input | SIGTERM to Mirroir | `notifications/iphone-ai/stop` to the bridge, which must handle it while a tool runs: lift held touches, exit. Its stdin is then closed, and it is killed if still running after 2 s |
 | Quit | process group SIGTERM / stdin EOF | stdin EOF |
 | Secrets | Keychain | DPAPI-encrypted `secrets.json` |
 | Images for the model | `sips` | System.Drawing through PowerShell, in memory |
 | Data directory | `~/Library/Application Support/iPhone AI` | `%LOCALAPPDATA%\iPhone AI` |
 
-The bridge will be an MCP server with Mirroir's tool names and text formats, so the policy
+The bridge is an MCP server with Mirroir's tool names and text formats, so the policy
 engine, approvals, device lane, AI loop and workflows are shared by both platforms.
-Windows-only code is behind `isWindows` (`core/windows.ts`).
+Windows-only code is behind `isWindows` (`core/windows.ts`); the bridge is used only when
+`MirroirManager.usesUsbBridge` is true, which it never is on macOS.
+
+```
+backend ──stdio MCP── bridge ──127.0.0.1:27015── Apple's USB service ──cable── iPhone
+                                                          ├─ lockdown (model, iOS version)
+                                                          └─ WebDriverAgent :8100 (screen, texts)
+```
+
+- `usb.ts` speaks the usbmux protocol of Apple's USB service. It never asks for pairing
+  records (they contain private keys), and ignores devices that are not iPhones or are
+  reached over Wi-Fi. With more than one device it could mean, it picks none.
+- `screen-reader.ts` reads the screen from WebDriverAgent. `describe.ts` turns the element
+  tree into `describe_screen` text; the contents of password fields are left out.
+- **View only, in three places:** `DeviceController.perform` refuses input before it is
+  queued; the bridge has no input tool, whatever the settings say; and its only HTTP request
+  has the method GET fixed, to four fixed paths.
 
 ## Safety layers (defence in depth)
 

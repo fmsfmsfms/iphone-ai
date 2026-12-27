@@ -12,7 +12,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { pngDimensions } from '../../src/device/png.js';
-import { STOP_NOTIFICATION } from '../../src/mcp/mirroir-manager.js';
+import { STOP_NOTIFICATION } from '../../src/mcp/stop-notification.js';
 import { classifyInputError, parseDescribeScreen, parseHealth, parseStatus, parseTargets } from '../../src/mcp/parsers.js';
 import { makeTempDir, MOCK_SERVER, type MockState } from '../helpers/context.js';
 

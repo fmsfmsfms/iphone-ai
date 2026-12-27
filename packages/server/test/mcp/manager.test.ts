@@ -188,20 +188,4 @@ describe('MirroirManager with the mock server', () => {
     expect(fast.durationMs).toBeGreaterThanOrEqual(500);
     expect(Date.now() - started).toBeGreaterThanOrEqual(600);
   });
-
-  it('reports binary_missing for a missing Mirroir binary without spawning anything', async () => {
-    ctx = await createDeviceContext({ start: false });
-    const { MirroirManager } = await import('../../src/mcp/mirroir-manager.js');
-    const { silentLogger } = await import('../../src/core/logger.js');
-    ctx.settings.update({ connection: { mirroirBinaryPath: '/nonexistent/iphone-ai-test/mirroir' } });
-    const manager = new MirroirManager({ paths: ctx.paths, settings: ctx.settings, log: silentLogger, activity: ctx.activity });
-    expect(manager.resolveBinary()).toBeNull();
-    await manager.start();
-    expect(manager.info().state).toBe('binary_missing');
-    // Mirroir never runs on Windows, whatever the setting says.
-    const reason = process.platform === 'win32' ? /not available in this Windows version/ : /not found at \/nonexistent\/iphone-ai-test\/mirroir/;
-    expect(manager.info().lastError).toMatch(reason);
-    await expect(manager.call('status')).rejects.toThrow(reason);
-    expect(await manager.runDoctor()).toBeNull();
-  });
 });

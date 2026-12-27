@@ -18,6 +18,7 @@
 //   IPHONE_AI_INPUT_BIN       iPhone AI's swipe helper (iphone-ai-input); default: next to the bundled
 //                             node binary, else <repo>/src-tauri/binaries/iphone-ai-input-<arch>-apple-darwin.
 //                             Without it (and always in mock mode) swipes go through Mirroir.
+//   USBMUXD_SOCKET_ADDRESS    Windows: Apple's USB service, if not at 127.0.0.1:27015 (loopback only)
 //   IPHONE_AI_MIRROIR_MOCK    path to the mock Mirroir server — TESTS/CI ONLY; the UI
 //                             and logs label the session as mock
 // Prints "LISTENING <port>" on stdout once the HTTP server is ready.
@@ -117,7 +118,11 @@ async function main(): Promise<void> {
     hub,
     activity,
     log,
-    mockServer ? { screenRecording: 'granted', accessibility: 'granted', source: 'mock Mirroir (assumed, not a real device)' } : null,
+    mockServer
+      ? { screenRecording: 'granted', accessibility: 'granted', source: 'mock Mirroir (assumed, not a real device)' }
+      : mirroir.usesUsbBridge
+        ? { screenRecording: 'granted', accessibility: 'granted', source: 'not needed for the USB connection' }
+        : null,
     inputHelper.helper ? new InputHelper(inputHelper.helper, log.child('input')) : null,
   );
   const captureHelper = resolveCaptureHelper({ mock: Boolean(mockServer) });

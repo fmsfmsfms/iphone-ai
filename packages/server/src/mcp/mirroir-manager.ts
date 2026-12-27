@@ -10,9 +10,9 @@
 //    our next stdin line as a sampling answer).
 //  • stdout lines can be several MB (base64 PNG) — raise maxBufferSize.
 //
-// Mirroir is macOS-only. On Windows the same tools will come from iPhone AI's
-// own bridge (iPhone over USB). Windows cannot deliver SIGTERM, only kill, so
-// the bridge is asked to stop with STOP_NOTIFICATION instead. macOS never uses
+// Mirroir is macOS-only. On Windows the read-only tools come from iPhone AI's
+// own bridge (src/bridge, iPhone over USB). Windows cannot deliver SIGTERM, only
+// kill, so the bridge is asked to stop with STOP_NOTIFICATION instead. macOS never uses
 // the bridge, and Windows never runs Mirroir.
 
 import { spawn } from 'node:child_process';
@@ -23,12 +23,14 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { getDefaultEnvironment, StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { APP_VERSION, type McpServerInfo, type McpServerState, type McpToolInfo } from '@iphone-ai/shared';
 
+import { bridgeCommand } from '../bridge/command.js';
 import type { ActivityLog } from '../core/activity-log.js';
 import type { Logger } from '../core/logger.js';
 import type { AppPaths } from '../core/paths.js';
 import type { SettingsStore } from '../core/settings-store.js';
 import { isWindows } from '../core/windows.js';
 import { parseDoctorJson, type DoctorCheck } from './parsers.js';
+import { STOP_NOTIFICATION } from './stop-notification.js';
 import { isMutatingTool, workspaceFingerprint, writeMirroirWorkspace } from './workspace.js';
 
 export interface ToolImage {
@@ -57,14 +59,6 @@ export class McpTimeoutError extends Error {
     this.name = 'McpTimeoutError';
   }
 }
-
-/**
- * Windows only: JSON-RPC notification that tells the bridge to do at once what
- * Mirroir does on SIGTERM — interrupt the running tool, lift held touches and
- * exit. It must be handled while a tool is running.
- */
-export const STOP_NOTIFICATION = 'notifications/iphone-ai/stop';
-const WINDOWS_NO_BRIDGE = 'Connecting an iPhone over USB is not available in this Windows version yet.';
 
 const CLIENT_INFO = { name: 'iphone-ai', version: APP_VERSION };
 const MAX_LINE_BYTES = 64 * 1024 * 1024;
@@ -113,16 +107,22 @@ export class MirroirManager extends EventEmitter {
   private restartPromise: Promise<void> | null = null;
   private configFingerprint: string | null = null;
   private readonly log: Logger;
+  /** Windows: the iPhone is reached by iPhone AI's USB bridge, which is view only. Never true on macOS. */
+  readonly usesUsbBridge: boolean;
+  /** What is being run, for messages. */
+  private readonly serverName: string;
 
   constructor(private readonly opts: MirroirManagerOptions) {
     super();
     this.log = opts.log.child('mirroir');
+    this.usesUsbBridge = isWindows && !opts.command;
+    this.serverName = this.usesUsbBridge ? 'iPhone USB bridge' : 'Mirroir MCP server';
   }
 
   /** The binary that will be launched (symlinks resolved, so Mirroir finds its own repo for version info). */
   resolveBinary(): string | null {
     if (this.opts.command) return this.opts.command.command;
-    if (isWindows) return null;
+    if (this.usesUsbBridge) return bridgeCommand()?.script ?? null;
     const configured = this.opts.settings.get().connection.mirroirBinaryPath;
     if (!existsSync(configured)) return null;
     try {
@@ -135,7 +135,8 @@ export class MirroirManager extends EventEmitter {
   info(): McpServerInfo {
     return {
       state: this.state,
-      binaryPath: this.opts.command?.command ?? this.opts.settings.get().connection.mirroirBinaryPath,
+      binaryPath: this.opts.command?.command ?? (this.usesUsbBridge ? (this.resolveBinary() ?? '') : this.opts.settings.get().connection.mirroirBinaryPath),
+      ...(this.usesUsbBridge ? { usb: true } : {}),
       pid: this.pid,
       version: this.version,
       protocolVersion: this.protocolVersion,
@@ -184,7 +185,7 @@ export class MirroirManager extends EventEmitter {
     if (!binary) {
       this.setState(
         'binary_missing',
-        isWindows ? WINDOWS_NO_BRIDGE : `Mirroir binary not found at ${this.opts.settings.get().connection.mirroirBinaryPath}`,
+        this.usesUsbBridge ? 'The iPhone USB bridge is missing from this copy of iPhone AI.' : `Mirroir binary not found at ${this.opts.settings.get().connection.mirroirBinaryPath}`,
       );
       return;
     }
@@ -200,9 +201,10 @@ export class MirroirManager extends EventEmitter {
       return;
     }
 
+    const bridge = this.usesUsbBridge ? bridgeCommand() : null;
     const transport = new StdioClientTransport({
-      command: binary,
-      args: this.opts.command?.args ?? [],
+      command: bridge?.command ?? binary,
+      args: bridge?.args ?? this.opts.command?.args ?? [],
       cwd: this.opts.paths.mirroirWorkspace,
       env: getDefaultEnvironment(),
       stderr: 'pipe',
@@ -232,8 +234,8 @@ export class MirroirManager extends EventEmitter {
       await client.connect(transport, { timeout: 20000 });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      this.log.error('Failed to start Mirroir MCP server', { error: message });
-      this.lastError = `Could not start Mirroir: ${message}`;
+      this.log.error(`Failed to start ${this.serverName}`, { error: message });
+      this.lastError = `Could not start ${this.usesUsbBridge ? `the ${this.serverName}` : 'Mirroir'}: ${message}`;
       try {
         await transport.close();
       } catch {
@@ -280,12 +282,14 @@ export class MirroirManager extends EventEmitter {
     // start keeps backing off.
     this.lastError = null;
     this.setState('ready');
-    this.log.info('Mirroir MCP server ready', { pid: this.pid, version: this.version, tools: this.tools.length });
+    this.log.info(`${this.serverName} ready`, { pid: this.pid, version: this.version, tools: this.tools.length });
     this.opts.activity.record({
       category: 'connection',
       type: 'mcp.started',
       actor: 'system',
-      summary: `Mirroir MCP ${this.version ?? ''} started with ${this.tools.length} tools (${this.tools.filter((t) => t.mutating).length} input tools allowed).`,
+      summary: this.usesUsbBridge
+        ? `iPhone USB bridge started (view only, ${this.tools.length} tools).`
+        : `Mirroir MCP ${this.version ?? ''} started with ${this.tools.length} tools (${this.tools.filter((t) => t.mutating).length} input tools allowed).`,
       detail: { pid: this.pid, tools: this.tools.map((t) => t.name) },
     });
   }
@@ -311,7 +315,7 @@ export class MirroirManager extends EventEmitter {
     const uptime = this.startedAt ? Date.now() - this.startedAt : 0;
     this.consecutiveCrashes = uptime >= STABLE_UPTIME_MS ? 1 : this.consecutiveCrashes + 1;
     const tail = this.stderrLines.slice(-3).join(' | ');
-    this.setState('crashed', `Mirroir MCP server exited unexpectedly${tail ? `: ${tail}` : ''}`);
+    this.setState('crashed', `${this.serverName} exited unexpectedly${tail ? `: ${tail}` : ''}`);
     this.emit('exit', { intentional: false });
     this.scheduleRestart();
     // An earlier exit still waiting is reported now, so none is lost.
@@ -325,13 +329,13 @@ export class MirroirManager extends EventEmitter {
     if (!this.exitReportTimer) return;
     clearTimeout(this.exitReportTimer);
     this.exitReportTimer = null;
-    this.log.warn('Mirroir MCP server exited unexpectedly');
+    this.log.warn(`${this.serverName} exited unexpectedly`);
     this.opts.activity.record({
       category: 'connection',
       type: 'mcp.exited',
       actor: 'system',
       severity: 'warning',
-      summary: 'The Mirroir MCP server exited unexpectedly. Reconnecting…',
+      summary: `The ${this.serverName} exited unexpectedly. Reconnecting…`,
     });
   }
 
@@ -505,7 +509,7 @@ export class MirroirManager extends EventEmitter {
 
   /** Runs `mirroir doctor --json` (read-only preflight; JSON is written to stderr). */
   async runDoctor(): Promise<DoctorCheck[] | null> {
-    if (this.opts.command) return null;
+    if (this.opts.command || this.usesUsbBridge) return null;
     const binary = this.resolveBinary();
     if (!binary) return null;
     return new Promise((resolve) => {
