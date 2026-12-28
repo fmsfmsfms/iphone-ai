@@ -116,6 +116,10 @@ backend ──stdout── stream.ts ──same service and cable── WebDrive
 - The screen size comes from `/wda/screens`; `/wda/screen` takes 1–2 s on a real iPhone. For
   input, a size read in the last 3 s is used again (`RECENT_STATUS_MS`), and the bridge asks
   only whether the iPhone was turned since; if so, it refuses and nothing is sent.
+- For every point of a touch WebDriverAgent looks up the app in front, and reads all of it for
+  that (0.5 s) unless its setting `snapshotMaxDepth` is 1 (0.03 s). `screen-input.ts` sets it
+  to 1 for touches and back to 50 before texts are read or typed. An emergency stop can leave
+  it at 1; reading then gets an app without contents, sets it back and reads again.
 - The permission file decides which input tools exist; the bridge refuses all others. Tests never
   use Apple's USB service (`vitest.config.ts`), so they cannot touch an iPhone that is plugged in.
 - Page swipes go through the middle 60% of the screen (`touchPageSwipe`): here the finger really

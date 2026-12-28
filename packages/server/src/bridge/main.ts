@@ -25,7 +25,7 @@ import { STOP_NOTIFICATION } from '../mcp/stop-notification.js';
 import { checkLaunchName } from '../policy/engine.js';
 import { describeSource } from './describe.js';
 import { InputError, ScreenInput, typeable, type Point, type TouchStep } from './screen-input.js';
-import { ScreenReader, type ScreenSize } from './screen-reader.js';
+import { isCutOff, ScreenReader, type ScreenSize } from './screen-reader.js';
 import { UsbError, UsbMux, usbmuxPort, type IPhoneInfo, type UsbDevice } from './usb.js';
 import { WdaError } from './wda.js';
 
@@ -242,7 +242,13 @@ const READ_TOOLS: Record<string, Tool> = {
       const deadline = Date.now() + DESCRIBE_TIMEOUT_MS;
       const left = () => Math.max(1000, deadline - Date.now());
       const { phone, size } = await connected();
-      const content: Content[] = [{ type: 'text', text: describeSource(await reader.source(phone.device, left()), size) }];
+      await input.readEverything(phone.device, deadline);
+      let root = await reader.source(phone.device, left());
+      if (isCutOff(root)) {
+        await input.restoreDepth(phone.device, deadline);
+        root = await reader.source(phone.device, left());
+      }
+      const content: Content[] = [{ type: 'text', text: describeSource(root, size) }];
       if (args.omit_screenshot !== true) content.push(imageBlock(await reader.screenshot(phone.device, left())));
       return { content, isError: false };
     },
@@ -262,6 +268,8 @@ function readPermissions(): { allow: string[]; blockedApps: string[] } {
     return { allow: [], blockedApps: [] };
   }
 }
+
+const SLOW_SWIPE_PT_PER_MS = 1.5;
 
 const NUMBER = { type: 'number' };
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -344,8 +352,10 @@ const INPUT_TOOLS: Record<string, Tool> = {
     const [from, to] = ends(args, size);
     const ms = duration(args, 300, 50);
     // A slow swipe scrolls exactly that far: resting before the lift leaves no momentum.
-    const slow = Math.hypot(to.x - from.x, to.y - from.y) / ms < MIRROIR_FLICK_SPEED_PT_PER_S / 1000;
-    await input.touch(phone.device, stroke(from, to, ms, 0, slow ? 120 : 0), deadline);
+    // That makes its speed irrelevant, so it is not replayed as slowly as it was drawn.
+    const distance = Math.hypot(to.x - from.x, to.y - from.y);
+    const slow = distance / ms < MIRROIR_FLICK_SPEED_PT_PER_S / 1000;
+    await input.touch(phone.device, slow ? stroke(from, to, Math.min(ms, Math.max(100, distance / SLOW_SWIPE_PT_PER_MS)), 0, 120) : stroke(from, to, ms), deadline);
     return `Swiped from ${at(from)} to ${at(to)}`;
   }, FROM_TO, ['from_x', 'from_y', 'to_x', 'to_y']),
   drag: inputTool('Drag slowly from one point to another.', (args) => 12_000 + duration(args, 1000, 200), async (args, phone, size, deadline) => {

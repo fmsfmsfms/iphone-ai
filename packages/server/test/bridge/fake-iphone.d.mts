@@ -12,6 +12,7 @@ export interface FakeState {
   size: { width: number; height: number };
   orientation: 'PORTRAIT' | 'LANDSCAPE';
   source: unknown;
+  depth: number;
   frames: number[];
   screenshot: Buffer | null;
   error: string | null;

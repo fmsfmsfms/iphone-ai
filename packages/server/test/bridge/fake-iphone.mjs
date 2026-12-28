@@ -88,6 +88,8 @@ export async function startFakeIPhone(options = {}) {
     source: SOURCE,
     /** Shades of the next screenshots; the last one repeats. */
     frames: [40],
+    /** WebDriverAgent's setting snapshotMaxDepth: kept when the bridge ends. */
+    depth: 50,
     screenshot: null, // overrides the image (Buffer)
     error: null, // WebDriverAgent error message for every request
     /** 'silent': input is carried out but never answered; 'refuse': it fails with a message that quotes the request. */
@@ -123,7 +125,7 @@ export async function startFakeIPhone(options = {}) {
     }
     if (path === '/wda/screen') return reply(200, { screenSize: state.size, statusBarSize: { width: 402, height: 62 }, scale: 3 });
     if (path === '/orientation') return reply(200, state.orientation);
-    if (path === '/source') return reply(200, state.source);
+    if (path === '/source') return reply(200, state.depth < 50 ? { ...state.source, children: [] } : state.source);
     if (path === '/screenshot') {
       const shade = state.frames.length > 1 ? state.frames.shift() : state.frames[0];
       const { width, height } = state.size;
@@ -150,7 +152,10 @@ export async function startFakeIPhone(options = {}) {
     const [, id, command] = /^\/session\/([^/]+)(\/.+)$/.exec(path) ?? [];
     if (!id) return reply(404, { error: 'unknown command', message: 'Unhandled endpoint' });
     if (id !== session.id) return reply(404, { error: 'invalid session id', message: 'Session does not exist' });
-    if (command === '/appium/settings') return reply(200, Object.assign(session.settings, body.settings));
+    if (command === '/appium/settings') {
+      state.depth = body.settings.snapshotMaxDepth ?? state.depth;
+      return reply(200, Object.assign(session.settings, body.settings));
+    }
     if (command === '/wda/element/0/keyboardInput') return done(body.keys.map((k) => ({ kind: 'key', ...k })), 5);
     if (command === '/actions') {
       try {

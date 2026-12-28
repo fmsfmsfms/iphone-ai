@@ -22,8 +22,8 @@
 - **The live picture has about 6 pictures per second**, not full video. A higher rate, lower
   quality or half size did not make WebDriverAgent faster (measured).
 - **A touch is sent when you let go**, not while you move: WebDriverAgent takes only complete
-  gestures. Before each one it looks up the app in front, once for a tap and twice for a swipe,
-  which iPhone AI cannot shorten. Up to three touches in a row are kept and sent one by one.
+  gestures. A tap then takes about 0.4 s and a page swipe about 0.7 s, of which about 0.3 s are
+  spent inside iOS's own test tools. Up to three touches in a row are kept and sent one by one.
 - **Texts come from the app in front**, so the status bar and system pop-ups may be missing.
 - Many texts in the UI still speak of the Mac, Mirroir and iPhone Mirroring.
 

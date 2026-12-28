@@ -83,6 +83,35 @@ describe('input on the simulated iPhone', () => {
     });
   });
 
+  it('replays a slow swipe quickly, and still rests before the lift', async () => {
+    await withBridge(everything, phone.address, async ({ call }) => {
+      await call('swipe', { from_x: 200, from_y: 700, to_x: 200, to_y: 325, duration_ms: 816 });
+      expect(touches()).toEqual([{ kind: 'touch', path: [{ x: 200, y: 700, t: 0 }, { x: 200, y: 325, t: 250 }, { x: 200, y: 325, t: 370 }], ms: 370 }]);
+    });
+  });
+
+  it('lets WebDriverAgent read little of the app for touches and all of it for texts and typing', async () => {
+    await withBridge(everything, phone.address, async ({ call }) => {
+      const full = await call('describe_screen');
+      expect(phone.requests.filter((r) => r.startsWith('POST'))).toEqual([]);
+      await call('tap', { x: 1, y: 1 });
+      await call('tap', { x: 1, y: 1 });
+      expect(phone.state.depth).toBe(1);
+      expect(phone.requests.filter((r) => r.endsWith('/appium/settings'))).toHaveLength(2); // the session's own, and this one once
+      expect(await call('describe_screen')).toEqual(full);
+      await call('tap', { x: 1, y: 1 });
+      await call('type_text', { text: 'a' });
+      expect(phone.state.depth).toBe(50);
+      // WebDriverAgent restarted or served somebody else: the new session gets it again.
+      phone.session.id = 'OTHER';
+      await call('tap', { x: 1, y: 1 });
+      expect(phone.state.depth).toBe(1);
+      expect(touches()).toHaveLength(4);
+      // Left behind by a bridge that was ended after a touch.
+      await withBridge({ allow: [] }, phone.address, async (other) => expect(await other.call('describe_screen')).toEqual(full));
+    });
+  });
+
   it('refuses points outside the screen and bad arguments, and sends nothing', async () => {
     await withBridge(everything, phone.address, async ({ call }) => {
       for (const [name, args] of [

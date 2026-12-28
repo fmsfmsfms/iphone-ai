@@ -86,6 +86,12 @@ export class ScreenReader {
   }
 }
 
+/** Only the app and its windows, without anything in them: see TOUCH_DEPTH in screen-input.ts. */
+export function isCutOff(root: SourceNode): boolean {
+  const children = (node: SourceNode) => (Array.isArray(node.children) ? (node.children as SourceNode[]) : []);
+  return children(root).every((child) => children(child).length === 0);
+}
+
 export function oneLine(text: string): string {
   return text.replace(/\s+/g, ' ').trim();
 }

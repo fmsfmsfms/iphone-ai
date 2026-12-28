@@ -40,11 +40,20 @@ const MODIFIERS: Readonly<Record<string, number>> = { shift: 2, control: 4, opti
 /** Characters per request while typing (about a third of a second at 60 per second). */
 const TYPE_PIECE = 20;
 
+/**
+ * How much of the app WebDriverAgent reads whenever it looks something up in it
+ * (its setting snapshotMaxDepth). For every point of a touch it needs only the
+ * app's position, and reading all of it for that took 0.5 s on a real iPhone,
+ * against 0.03 s. Texts need everything; 50 is WebDriverAgent's own default.
+ */
+const TOUCH_DEPTH = 1;
+const FULL_DEPTH = 50;
+
 /** A refusal to send, or a failure reported by the phone. The message never contains typed text. */
 export class InputError extends Error {}
 
 export class ScreenInput {
-  private session: { deviceId: number; id: string } | null = null;
+  private session: { deviceId: number; id: string; depth: number | null } | null = null;
 
   constructor(private readonly usb: UsbMux) {}
 
@@ -55,7 +64,7 @@ export class ScreenInput {
       if ('hold' in step) return { type: 'pause', duration: Math.round(step.hold) };
       return { type: 'down' in step ? 'pointerDown' : 'pointerUp', button: 0 };
     });
-    await this.inSession(device, '/actions', { actions: [{ type: 'pointer', id: 'finger', parameters: { pointerType: 'touch' }, actions }] }, deadline);
+    await this.inSession(device, TOUCH_DEPTH, '/actions', { actions: [{ type: 'pointer', id: 'finger', parameters: { pointerType: 'touch' }, actions }] }, deadline);
   }
 
   /** Types into whatever field has the keyboard. Resolves to the number of characters sent. */
@@ -84,7 +93,17 @@ export class ScreenInput {
     const named = Object.hasOwn(KEY_NAMES, name);
     if (!named && typeable(key).length !== 1) throw new InputError('Unknown key.');
     if (flags === 0 && !(named && !Object.hasOwn(KEY_CODES, name))) return this.keys(device, [named ? KEY_CODES[name]! : key], deadline);
-    await this.inSession(device, '/wda/element/0/keyboardInput', { keys: [{ key: named ? KEY_NAMES[name] : key, modifierFlags: flags }] }, deadline);
+    await this.inSession(device, FULL_DEPTH, '/wda/element/0/keyboardInput', { keys: [{ key: named ? KEY_NAMES[name] : key, modifierFlags: flags }] }, deadline);
+  }
+
+  /** Before the texts are read: undoes what a touch has set. Touches nothing on the phone. */
+  async readEverything(device: UsbDevice, deadline: number): Promise<void> {
+    if (this.session?.deviceId === device.id && this.session.depth === TOUCH_DEPTH) await this.restoreDepth(device, deadline);
+  }
+
+  /** The same when it was not this process that set it: an emergency stop ends the bridge right after a touch. */
+  async restoreDepth(device: UsbDevice, deadline: number): Promise<void> {
+    await this.inSession(device, FULL_DEPTH, null, null, deadline);
   }
 
   async home(device: UsbDevice, deadline: number): Promise<void> {
@@ -93,11 +112,22 @@ export class ScreenInput {
 
   private async keys(device: UsbDevice, characters: string[], deadline: number): Promise<void> {
     const actions = characters.flatMap((value) => [{ type: 'keyDown', value }, { type: 'keyUp', value }]);
-    await this.inSession(device, '/actions', { actions: [{ type: 'key', id: 'keyboard', actions }] }, deadline);
+    await this.inSession(device, FULL_DEPTH, '/actions', { actions: [{ type: 'key', id: 'keyboard', actions }] }, deadline);
   }
 
-  private async inSession(device: UsbDevice, path: string, body: unknown, deadline: number): Promise<void> {
-    const send = async () => wdaRequest(this.usb, device, 'POST', `/session/${await this.sessionId(device, deadline)}${path}`, body, left(deadline));
+  private async inSession(device: UsbDevice, depth: number, path: string | null, body: unknown, deadline: number): Promise<void> {
+    const post = (session: { id: string }, to: string, what: unknown) => wdaRequest(this.usb, device, 'POST', `/session/${session.id}${to}`, what, left(deadline));
+    const send = async (): Promise<WdaAnswer> => {
+      const session = await this.openSession(device, deadline);
+      if (session.depth !== depth) {
+        session.depth = null;
+        const set = await post(session, '/appium/settings', { settings: { snapshotMaxDepth: depth } });
+        if (errorCode(set) !== null) return set;
+        session.depth = depth;
+        if (path === null) return set;
+      }
+      return post(session, path ?? '/appium/settings', body ?? { settings: { snapshotMaxDepth: depth } });
+    };
     let answer = await send();
     if (errorCode(answer) === 'invalid session id') {
       this.session = null;
@@ -107,16 +137,16 @@ export class ScreenInput {
   }
 
   /** Our session: it names no app, so starting it opens, closes and accepts nothing on the phone. */
-  private async sessionId(device: UsbDevice, deadline: number): Promise<string> {
-    if (this.session?.deviceId === device.id) return this.session.id;
+  private async openSession(device: UsbDevice, deadline: number): Promise<{ id: string; depth: number | null }> {
+    if (this.session?.deviceId === device.id) return this.session;
     const created = await wdaRequest(this.usb, device, 'POST', '/session', { capabilities: { alwaysMatch: { shouldTerminateApp: false }, firstMatch: [{}] } }, left(deadline));
     check(created);
     const id = (created.value as { sessionId?: unknown } | null)?.sessionId;
     if (typeof id !== 'string' || !/^[\w-]+$/.test(id)) throw new WdaError('bad_answer', 'WebDriverAgent did not start an input session.');
     // Do not wait for the app to come to rest before and after every touch (videos never do).
     check(await wdaRequest(this.usb, device, 'POST', `/session/${id}/appium/settings`, { settings: { waitForIdleTimeout: 0, animationCoolOffTimeout: 0 } }, left(deadline)));
-    this.session = { deviceId: device.id, id };
-    return id;
+    this.session = { deviceId: device.id, id, depth: null };
+    return this.session;
   }
 }
 

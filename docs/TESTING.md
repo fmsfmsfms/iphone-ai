@@ -22,14 +22,14 @@ Last full run: 2026-10-15, v0.8.0, with the official Node 22 toolchain (`source 
 
 ### Windows
 
-Run 2026-12-28, v0.14.0, on Windows 11 with Node 24.15.0 (not the bundled Node 22, which
+Run 2026-12-28, v0.14.1, on Windows 11 with Node 24.15.0 (not the bundled Node 22, which
 `package:mac` only fetches for macOS). MOCK only: these suites use a simulated iPhone
 (`test/bridge/fake-iphone.mjs`); the real one is under "Real device". The macOS suites above were
 not re-run for this version.
 
 | Suite | Result |
 |---|---|
-| Backend unit + integration (MOCK), incl. the USB bridge | 650 passed, 9 skipped; two of these failed in the full run and passed when their files were run again: a locked temp folder, and a restart-delay timing on a busy PC |
+| Backend unit + integration (MOCK), incl. the USB bridge | 652 passed, 9 skipped |
 | UI unit (jsdom) | 343 passed |
 | Browser E2E (installed Chrome, `E2E_BROWSER_CHANNEL=chrome`) | 25 passed, in four parallel groups |
 | Built backend + bridge, input on the simulated iPhone (v0.12.0) | with manual control off, a tap is refused and nothing arrives; with it on, tap and typing arrive; STOP after 1.3 s let 80 of 300 characters through, and input stayed refused |
@@ -65,8 +65,25 @@ Origin, remote sessions, rate limiting), workflows, and the AI task loop end-to-
 
 ## Real device
 
+**v0.14.1 on Windows over USB, 2026-12-28.** Same iPhone and WebDriverAgent as below, portrait.
+The owner's own touches in the app, from its activity log (time in the bridge and on the iPhone).
+
+| Touch | v0.14.0 | v0.14.1 |
+|---|---|---|
+| Tap | 0.81–0.87 s (one 0.42 s) | 0.35–0.41 s (5 taps) |
+| Page swipe | 1.36–1.64 s | 0.65–0.76 s (3 swipes) |
+| Slow swipe drawn in 0.98 s | not comparable | 0.87 s (1 swipe) |
+
+| Check, without input | Result |
+|---|---|
+| Looking up the app in front | 0.5 s, and 0.025 s with `snapshotMaxDepth` 1; same position |
+| Texts after the setting was put back | the same 157 elements as before |
+
+One tap failed with v0.14.0 after 7 s: a test of ours was reading a large screen (1433 elements,
+13.7 s) at that moment, and WebDriverAgent does one thing at a time.
+
 **v0.14.0 on Windows over USB, view only, 2026-12-28.** Same iPhone and WebDriverAgent as below,
-portrait. No input was sent for this; **how long touches take now is not measured yet**.
+portrait. No input was sent for this.
 
 | Check | Result |
 |---|---|

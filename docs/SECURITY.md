@@ -25,6 +25,8 @@ phone that you did not allow, and so that you can always stop it.
 - An input request is never repeated, except when WebDriverAgent refused it because it did not
   know the session, in which case nothing had happened. Each gesture is sent complete, ending
   with the finger lifted, and typing goes in pieces of 20 characters, so STOP ends it quickly.
+- Without input tools the bridge only reads, with one exception: when it finds WebDriverAgent's
+  reading depth left at 1, it opens a session and sets it back. That touches nothing on the iPhone.
 - Typed text is not logged by the bridge, does not appear in its answers or errors, and avoids
   the WebDriverAgent route that writes the first characters to its own log.
 - Everything stays on this PC and the cable. Only Apple's USB service on `127.0.0.1` is
