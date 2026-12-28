@@ -17,6 +17,9 @@
 // Mirroir's tap coordinates. It never activates apps or posts input, so —
 // unlike Mirroir's screenshot — it may run while Mirroring is paused.
 //
+// On Windows bridge/stream.ts takes the helper's place: the same protocol, with
+// the picture coming over USB.
+//
 // Lifecycle: the helper runs while a viewer is visible or an AI task /
 // workflow holds control, live capture is enabled, Screen Recording is
 // confirmed and iPhone Mirroring is running (connected or paused). It stops
@@ -929,7 +932,7 @@ export class LiveCapture extends EventEmitter {
     try {
       // Not detached: the helper stays in the backend's process group, which
       // the desktop shell kills on quit.
-      child = spawn(helper.command, args, { stdio: ['pipe', 'pipe', 'pipe'] });
+      child = spawn(helper.command, args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     } catch (err) {
       this.onSpawnFailure(err instanceof Error ? err.message : String(err));
       return;

@@ -110,6 +110,26 @@ describe('input on the simulated iPhone', () => {
     });
   });
 
+  it('refuses a touch when the iPhone was turned since its size was read', async () => {
+    await withBridge(everything, phone.address, async ({ call }) => {
+      await call('status');
+      phone.state.orientation = 'LANDSCAPE';
+      expect(await call('tap', { x: 1, y: 1 })).toEqual({ error: true, text: 'The iPhone was turned just now. Nothing was sent.' });
+      expect(phone.input).toEqual([]);
+      // The next one knows the new size.
+      expect((await call('tap', { x: 300, y: 300 })).error).toBe(false);
+      expect((await call('tap', { x: 300, y: 500 })).text).toContain('outside the iPhone screen (874×402)');
+    });
+  });
+
+  it('does not ask for the screen size again right after a status', async () => {
+    await withBridge(everything, phone.address, async ({ call }) => {
+      await call('status');
+      await call('tap', { x: 1, y: 1 });
+      expect(phone.requests.filter((r) => r === 'GET /wda/screens')).toHaveLength(1);
+    });
+  });
+
   it('types any language in short pieces and never repeats the text in an answer', async () => {
     await withBridge(everything, phone.address, async ({ call }) => {
       const text = 'Hello مرحبا 👨‍👩‍👧 café — aabb 12345\nsecond line';

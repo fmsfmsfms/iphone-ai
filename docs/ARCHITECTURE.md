@@ -96,6 +96,8 @@ Windows-only code is behind `isWindows` (`core/windows.ts`); the bridge is used 
 backend ──stdio MCP── bridge ──127.0.0.1:27015── Apple's USB service ──cable── iPhone
                                                           ├─ lockdown (model, iOS version)
                                                           └─ WebDriverAgent :8100 (screen, texts, input)
+
+backend ──stdout── stream.ts ──same service and cable── WebDriverAgent :9100 (live picture)
 ```
 
 - `usb.ts` speaks the usbmux protocol of Apple's USB service. It never asks for pairing
@@ -108,6 +110,12 @@ backend ──stdio MCP── bridge ──127.0.0.1:27015── Apple's USB ser
 - `screen-input.ts` sends touches, keys and the Home command. Its WebDriverAgent session names
   no app, so starting it opens and closes nothing on the phone. `wda.ts` is the HTTP request
   that both use; it never repeats one.
+- `stream.ts` is a process of its own that takes the place of the macOS capture helper and
+  speaks its protocol, so everything behind `LiveCapture` is the same on both. It passes on
+  the newest picture only and cannot send input.
+- The screen size comes from `/wda/screens`; `/wda/screen` takes 1–2 s on a real iPhone. For
+  input, a size read in the last 3 s is used again (`RECENT_STATUS_MS`), and the bridge asks
+  only whether the iPhone was turned since; if so, it refuses and nothing is sent.
 - The permission file decides which input tools exist; the bridge refuses all others. Tests never
   use Apple's USB service (`vitest.config.ts`), so they cannot touch an iPhone that is plugged in.
 - Page swipes go through the middle 60% of the screen (`touchPageSwipe`): here the finger really
@@ -120,7 +128,7 @@ backend ──stdio MCP── bridge ──127.0.0.1:27015── Apple's USB ser
 | Mirroir permission file | Fail-closed allow list; no input tools at all in Observe-only/no-manual mode; `set_network`, `reset_app`, `shake`, `generate_skill`, `hold_keys`, `measure`, `switch_target`, `open_url` always denied; `blockedApps` for `launch_app`. |
 | Policy engine (`policy/engine.ts`) | Control mode; allowed AI tools; blocked apps on launches, tap targets and typed text; sensitive keyword rules → approval; credential/OTP screens → typing denied; commit-after-typing (send/submit) → approval; non-http URL schemes. |
 | Approval broker | Human decision with timeout; cancelled by STOP; every decision audited. |
-| DeviceController | Stop latch; control lease (manual vs AI/workflow); fresh geometry check before every coordinate action; bounds check; per-tool timeouts; Mirroir terminated on timeout. Glide swipes only while the Mirroir permission file allows `swipe`; STOP ends a running glide. |
+| DeviceController | Stop latch; control lease (manual vs AI/workflow); fresh geometry check before every coordinate action (over USB at most 3 s old, plus the bridge's check that the iPhone was not turned); bounds check; per-tool timeouts; Mirroir terminated on timeout. Glide swipes only while the Mirroir permission file allows `swipe`; STOP ends a running glide. |
 | Agent toolkit | Max actions, max duration, loop detection (same action on unchanged screen), forced observation after every action, evidence-based verification on finish. |
 | UI | Prominent STOP (⌘. and Esc-Esc), current mode always visible, focus-steal notices. |
 | Physical | Closing iPhone Mirroring or locking the phone stops all input. |

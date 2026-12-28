@@ -102,6 +102,12 @@ export interface DeviceStatus {
   lastFocusSteal: number | null;
 }
 
+/**
+ * Windows USB: how long a status reading is trusted when input is sent, so that
+ * a tap does not wait for another one. The app reads the status every 2 s.
+ */
+export const RECENT_STATUS_MS = 3000;
+
 /** Where a frame came from: a polled Mirroir `screenshot` (PNG) or the ScreenCaptureKit live helper (JPEG). */
 export type FrameSource = 'mirroir-screenshot' | 'screencapturekit';
 

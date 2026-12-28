@@ -22,16 +22,16 @@ Last full run: 2026-10-15, v0.8.0, with the official Node 22 toolchain (`source 
 
 ### Windows
 
-Run 2026-12-28, v0.13.0, on Windows 11 with Node 24.15.0 (not the bundled Node 22, which
+Run 2026-12-28, v0.14.0, on Windows 11 with Node 24.15.0 (not the bundled Node 22, which
 `package:mac` only fetches for macOS). MOCK only: these suites use a simulated iPhone
 (`test/bridge/fake-iphone.mjs`); the real one is under "Real device". The macOS suites above were
 not re-run for this version.
 
 | Suite | Result |
 |---|---|
-| Backend unit + integration (MOCK), incl. the USB bridge | 642 passed, 9 skipped |
-| UI unit (jsdom) | 342 passed |
-| Browser E2E (installed Chrome, `E2E_BROWSER_CHANNEL=chrome`) | 25 passed, in four parallel groups; one group's cleanup hit a locked temp folder, and passed when run again |
+| Backend unit + integration (MOCK), incl. the USB bridge | 650 passed, 9 skipped; two of these failed in the full run and passed when their files were run again: a locked temp folder, and a restart-delay timing on a busy PC |
+| UI unit (jsdom) | 343 passed |
+| Browser E2E (installed Chrome, `E2E_BROWSER_CHANNEL=chrome`) | 25 passed, in four parallel groups |
 | Built backend + bridge, input on the simulated iPhone (v0.12.0) | with manual control off, a tap is refused and nothing arrives; with it on, tap and typing arrive; STOP after 1.3 s let 80 of 300 characters through, and input stayed refused |
 | Built backend + bridge on a PC without Apple's USB driver (v0.11.0) | reports the missing driver and how to install it |
 | `pnpm dev` (v0.10.0) | starts, reloads on a source change, and Ctrl-C stops it; the mock received the stop both times |
@@ -64,6 +64,17 @@ Origin, remote sessions, rate limiting), workflows, and the AI task loop end-to-
   development shell), iPhone Mirroring observed "Paused" (355×782 pt) then "Not running".
 
 ## Real device
+
+**v0.14.0 on Windows over USB, view only, 2026-12-28.** Same iPhone and WebDriverAgent as below,
+portrait. No input was sent for this; **how long touches take now is not measured yet**.
+
+| Check | Result |
+|---|---|
+| Screen size, read before every touch | about 0.1 s with `/wda/screens`; 0.9–2 s with `/wda/screen` before |
+| "Was the iPhone turned?", the only question left right after a status | about 15 ms while the live picture runs |
+| Live picture in the app | 5.6–6.5 pictures per second at 1398×2034 px; polled screenshots before |
+| Stream at 30 and 60 fps, quality 10, half size | 5.4–6.4 pictures per second: no gain, so the defaults stay |
+| Owner's own touches with v0.13.0, for comparison | taps 0.8–1.7 s, swipes 2.1–3.1 s, plus the status read before each |
 
 **v0.13.0 on Windows over USB, 2026-12-28.** Same iPhone and WebDriverAgent as below, portrait,
 with the owner's approval.

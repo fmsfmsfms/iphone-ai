@@ -43,6 +43,7 @@ import { SettingsStore } from './core/settings-store.js';
 import { Database } from './db/database.js';
 import { DeviceController } from './device/device-controller.js';
 import { InputHelper, resolveInputHelper } from './device/input-helper.js';
+import { streamCommand } from './bridge/command.js';
 import { LiveCapture, resolveCaptureHelper } from './device/live-capture.js';
 import { ScreenStream } from './device/screen-stream.js';
 import { startLocalServer } from './http/server.js';
@@ -125,7 +126,9 @@ async function main(): Promise<void> {
         : null,
     inputHelper.helper ? new InputHelper(inputHelper.helper, log.child('input')) : null,
   );
-  const captureHelper = resolveCaptureHelper({ mock: Boolean(mockServer) });
+  // Windows: the live picture comes over USB instead of from the macOS helper.
+  const usbStream = mirroir.usesUsbBridge ? streamCommand() : null;
+  const captureHelper = usbStream ? { helper: usbStream, reason: null } : resolveCaptureHelper({ mock: Boolean(mockServer) });
   const live = new LiveCapture({
     device,
     settings,

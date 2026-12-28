@@ -19,7 +19,7 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 
-import { APP_VERSION, MIRROIR_FLICK_SPEED_PT_PER_S } from '@iphone-ai/shared';
+import { APP_VERSION, MIRROIR_FLICK_SPEED_PT_PER_S, RECENT_STATUS_MS } from '@iphone-ai/shared';
 
 import { STOP_NOTIFICATION } from '../mcp/stop-notification.js';
 import { checkLaunchName } from '../policy/engine.js';
@@ -129,9 +129,30 @@ function explain(err: unknown): NotConnected {
   throw err;
 }
 
+let lastSize: { deviceId: number; size: ScreenSize; at: number } | null = null;
+
 async function connected(): Promise<{ phone: Phone; size: ScreenSize }> {
   const phone = await findPhone();
-  return { phone, size: await reader.size(phone.device, STATUS_TIMEOUT_MS) };
+  const size = await reader.size(phone.device, STATUS_TIMEOUT_MS);
+  lastSize = { deviceId: phone.device.id, size, at: Date.now() };
+  return { phone, size };
+}
+
+/**
+ * Like connected(), for input: a size read moments ago (the app asks for the
+ * status every 2 s) is good enough if the screen has not been turned since,
+ * which costs a few ms to find out instead of 0.1 s.
+ */
+async function connectedForInput(): Promise<{ phone: Phone; size: ScreenSize }> {
+  const recent = lastSize;
+  if (!recent || Date.now() - recent.at > RECENT_STATUS_MS) return connected();
+  const phone = await findPhone();
+  if (phone.device.id !== recent.deviceId) return connected();
+  if ((await reader.isLandscape(phone.device, STATUS_TIMEOUT_MS)) !== (recent.size.orientation === 'landscape')) {
+    lastSize = null;
+    throw new InputError('The iPhone was turned just now. Nothing was sent.');
+  }
+  return { phone, size: recent.size };
 }
 
 /** Repeats the capture until two in a row are the same or the time is up. */
@@ -279,7 +300,7 @@ function inputTool(description: string, limitMs: number | ((args: Record<string,
     required,
     run: async (args) => {
       const deadline = Date.now() + (typeof limitMs === 'number' ? limitMs : limitMs(args));
-      const { phone, size } = await connected().catch((err: unknown) => {
+      const { phone, size } = await connectedForInput().catch((err: unknown) => {
         if (err instanceof WdaError && err.code === 'no_answer') throw new InputError('WebDriverAgent on the iPhone did not answer in time. Nothing was sent.');
         throw err;
       });

@@ -69,6 +69,16 @@ export const SOURCE = node('Application', 'Shop', [0, 0, 402, 874], {
   ],
 });
 
+/** The start of a JPEG of this size: enough for its size to be read, not a picture. `exif` 6: to be shown turned. */
+export function jpeg(width, height, exif = 0) {
+  const app1 = Buffer.from('ffe100224578696600004d4d002a00000008000101120003000000010000000000000000', 'hex');
+  app1.writeUInt16BE(exif, 28);
+  const frame = Buffer.from('ffc0001108000000000301220002110103110100', 'hex').subarray(0, 19);
+  frame.writeUInt16BE(height, 5);
+  frame.writeUInt16BE(width, 7);
+  return Buffer.concat([Buffer.from('ffd8', 'hex'), exif ? app1 : Buffer.alloc(0), frame, Buffer.alloc(3000, 0x55), Buffer.from('ffd9', 'hex')]);
+}
+
 export async function startFakeIPhone(options = {}) {
   const state = {
     devices: [{ id: 7, udid: '00008140-0000000000000001', productType: 'iPhone17,1' }],
@@ -107,6 +117,10 @@ export async function startFakeIPhone(options = {}) {
       return;
     }
     if (req.method !== 'GET') return reply(404, { error: 'unknown command', message: 'Unhandled endpoint' });
+    if (path === '/wda/screens') {
+      const main = { displayId: 1, isMain: true, scale: 3, bounds: { x: 0, y: 0, width: state.size.width * 3, height: state.size.height * 3 } };
+      return reply(200, [{ ...main, displayId: 2, isMain: false, bounds: { x: 0, y: 0, width: 2007, height: 2853 } }, main]);
+    }
     if (path === '/wda/screen') return reply(200, { screenSize: state.size, statusBarSize: { width: 402, height: 62 }, scale: 3 });
     if (path === '/orientation') return reply(200, state.orientation);
     if (path === '/source') return reply(200, state.source);
@@ -253,6 +267,12 @@ export async function startFakeIPhone(options = {}) {
         if (!device.silent) socket.on('data', () => lockdown(socket, device));
         return;
       }
+      if (port === 9100 && state.wda !== false) {
+        socket.off('data', onData);
+        result(0);
+        socket.once('data', () => video(socket));
+        return;
+      }
       if (port !== 8100 || state.wda === false) return result(3);
       socket.off('data', onData);
       result(0);
@@ -260,6 +280,19 @@ export async function startFakeIPhone(options = {}) {
     };
     socket.on('data', onData);
   });
+
+  /** WebDriverAgent's picture stream (FBMjpegServer): 20 pictures per second here. */
+  function video(socket) {
+    socket.write('HTTP/1.0 200 OK\r\nServer: WDA MJPEG Server\r\nContent-Type: multipart/x-mixed-replace; boundary=--BoundaryString\r\n\r\n');
+    const timer = setInterval(() => {
+      const { width, height } = state.size;
+      const picture = jpeg(width * 3, height * 3);
+      socket.write(`--BoundaryString\r\nContent-type: image/jpeg\r\nContent-Length: ${picture.length}\r\n\r\n`);
+      socket.write(picture);
+      socket.write('\r\n\r\n');
+    }, 50);
+    socket.on('close', () => clearInterval(timer));
+  }
 
   function lockdown(socket, device) {
     const xml = plist(

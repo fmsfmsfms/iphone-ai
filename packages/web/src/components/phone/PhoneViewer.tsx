@@ -218,7 +218,7 @@ export function PhoneViewer({ interactive = false, toolbar = true, variant = 'fu
 
   // Say "Live" only while live frames actually arrive here; otherwise the polling numbers.
   const statsLabel = live.flowing
-    ? t('viewer.stats.live', {
+    ? t(status?.server.usb ? 'viewer.stats.liveUsb' : 'viewer.stats.live', {
         fps: formatNumber(live.fps, { maximumFractionDigits: live.fps < 10 ? 1 : 0 }),
         latency: formatNumber(Math.round(live.latencyMs ?? 0)),
       })

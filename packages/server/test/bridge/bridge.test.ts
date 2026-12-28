@@ -210,7 +210,7 @@ describe('the bridge process', () => {
       expect(await call(name, { x: 1, y: 1, text: 'x', name: 'Settings' }), name).toMatchObject({ error: true, text: expect.stringContaining('Nothing was sent to the iPhone') });
     }
     expect(phone.requests).toHaveLength(before);
-    expect(phone.requests.filter((r) => !/^GET \/(wda\/screen|orientation|screenshot|source\?format=json&excluded_attributes=[\w,]+)$/.test(r))).toEqual([]);
+    expect(phone.requests.filter((r) => !/^GET \/(wda\/screens|orientation|screenshot|source\?format=json&excluded_attributes=[\w,]+)$/.test(r))).toEqual([]);
     expect(phone.ports.filter((p) => p !== 8100 && p !== 62078)).toEqual([]);
   });
 

@@ -9,7 +9,7 @@ import { pngDimensions } from '../device/png.js';
 import type { UsbDevice, UsbMux } from './usb.js';
 import { WdaError, wdaRequest } from './wda.js';
 
-type ReadPath = '/wda/screen' | '/orientation' | '/screenshot' | '/source?format=json&excluded_attributes=frame,nativeFrame,enabled,accessible,nativeAccessibilityElement,focused,traits,minValue,maxValue';
+type ReadPath = '/wda/screens' | '/orientation' | '/screenshot' | '/source?format=json&excluded_attributes=frame,nativeFrame,enabled,accessible,nativeAccessibilityElement,focused,traits,minValue,maxValue';
 const SOURCE_PATH: ReadPath =
   '/source?format=json&excluded_attributes=frame,nativeFrame,enabled,accessible,nativeAccessibilityElement,focused,traits,minValue,maxValue';
 
@@ -33,19 +33,26 @@ export interface SourceNode {
 export class ScreenReader {
   constructor(private readonly usb: UsbMux) {}
 
-  /** Screen size in points, as it is held now. */
+  /**
+   * Screen size in points, as it is held now. Not from /wda/screen, which also
+   * looks for a status bar: 1 to 2 s on a real iPhone, against about 0.1 s.
+   */
   async size(device: UsbDevice, timeoutMs: number): Promise<ScreenSize> {
-    const deadline = Date.now() + timeoutMs;
-    const screen = (await this.get(device, '/wda/screen', timeoutMs)) as { screenSize?: { width?: unknown; height?: unknown } } | null;
-    const a = Math.round(Number(screen?.screenSize?.width));
-    const b = Math.round(Number(screen?.screenSize?.height));
+    const [screens, landscape] = await Promise.all([this.get(device, '/wda/screens', timeoutMs), this.isLandscape(device, timeoutMs)]);
+    type Screen = { isMain?: unknown; scale?: unknown; bounds?: { width?: unknown; height?: unknown } };
+    const screen = (Array.isArray(screens) ? (screens as Screen[]) : []).find((s) => s?.isMain === true);
+    const a = Math.round(Number(screen?.bounds?.width) / Number(screen?.scale));
+    const b = Math.round(Number(screen?.bounds?.height) / Number(screen?.scale));
     if (!(a > 0 && b > 0)) throw new WdaError('bad_answer', 'WebDriverAgent did not report the screen size.');
-    const landscape = (await this.get(device, '/orientation', Math.max(500, deadline - Date.now()))) === 'LANDSCAPE';
     return {
       width: landscape ? Math.max(a, b) : Math.min(a, b),
       height: landscape ? Math.min(a, b) : Math.max(a, b),
       orientation: landscape ? 'landscape' : 'portrait',
     };
+  }
+
+  async isLandscape(device: UsbDevice, timeoutMs: number): Promise<boolean> {
+    return (await this.get(device, '/orientation', timeoutMs)) === 'LANDSCAPE';
   }
 
   /** The screen as a base64 PNG. */

@@ -34,5 +34,6 @@ export interface FakeIPhone {
   close(): Promise<void>;
 }
 export const SOURCE: unknown;
+export function jpeg(width: number, height: number, exif?: number): Buffer;
 export function png(width: number, height: number, shade: number): Buffer;
 export function startFakeIPhone(options?: Partial<FakeState> & { port?: number }): Promise<FakeIPhone>;

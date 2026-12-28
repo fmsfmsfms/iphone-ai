@@ -16,6 +16,8 @@
 //   signal handler lifts held touches/keys). Nothing runs until re-armed.
 // • Windows: the same rules apply to the USB bridge, which has no signals; STOP
 //   ends its process (mirroir-manager.ts terminate).
+//   A status reading of the last 3 s is good enough there; the bridge refuses
+//   input when the iPhone was turned since.
 // • Coordinate actions re-read the live window geometry immediately before
 //   executing and are refused if it no longer matches the frame the
 //   coordinates were computed from.
@@ -38,6 +40,7 @@ import {
   type ScreenDescription,
   type WindowGeometry,
   PAGE_FLICK_DURATION_MS,
+  RECENT_STATUS_MS,
   settleNudge,
   touchPageSwipe,
 } from '@iphone-ai/shared';
@@ -619,7 +622,9 @@ export class DeviceController extends EventEmitter {
       if (!this.mirroir.isReady()) {
         throw new DeviceError(usb ? 'The iPhone USB bridge is not running.' : 'The Mirroir MCP server is not running.', 'mcp_unavailable', 503);
       }
-      const info = await this.readLiveStatus();
+      // Over USB the bridge itself checks right before the input that the screen was not turned.
+      const recent = usb && this.mirroring.state === 'connected' && Date.now() - (this.mirroring.checkedAt ?? 0) < RECENT_STATUS_MS;
+      const info = recent ? this.mirroring : await this.readLiveStatus();
       if (info.state !== 'connected') {
         throw new DeviceError(
           info.state === 'paused'

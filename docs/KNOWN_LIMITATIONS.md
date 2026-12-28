@@ -15,11 +15,15 @@
 - **Verified on one real iPhone only** (iPhone19,4, iOS 27.3.1, portrait; see TESTING). Not yet
   checked: landscape, the other display of a folding iPhone, and a locked iPhone.
 - **Reading the texts is slow: about 11 s on a Home Screen.** iOS works out for every element
-  whether it is visible. Calls run one at a time, so the picture stands still meanwhile. An
+  whether it is visible. Calls run one at a time, so touches wait meanwhile. An
   app with more elements takes longer; after 27 s the reading is given up.
   Skipping that check takes about 1 s but lists hidden texts as if they were on screen.
 - **WebDriverAgent has to be installed, signed and started by hand** (SETUP §9).
-- **The live view polls screenshots**; there is no video stream yet.
+- **The live picture has about 6 pictures per second**, not full video. A higher rate, lower
+  quality or half size did not make WebDriverAgent faster (measured).
+- **A touch is sent when you let go**, not while you move: WebDriverAgent takes only complete
+  gestures. Before each one it looks up the app in front, once for a tap and twice for a swipe,
+  which iPhone AI cannot shorten. Up to three touches in a row are kept and sent one by one.
 - **Texts come from the app in front**, so the status bar and system pop-ups may be missing.
 - Many texts in the UI still speak of the Mac, Mirroir and iPhone Mirroring.
 

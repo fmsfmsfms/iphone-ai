@@ -194,6 +194,35 @@ describe('drag gestures', () => {
     });
   });
 
+  it('over USB, touches made while one is being sent wait their turn; elsewhere they are ignored', async () => {
+    for (const usb of [false, true]) {
+      const bodies: { action: { x: number } }[] = [];
+      const answers: (() => void)[] = [];
+      vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+        bodies.push(JSON.parse(String(init?.body)));
+        await new Promise<void>((resolve) => answers.push(resolve));
+        return new Response(JSON.stringify({ ok: true, tool: 'tap', durationMs: 1, message: 'ok', focusChanged: false }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }));
+      act(() => appStore.setState((s) => ({ ...s, status: { ...s.status!, server: { ...s.status!.server, usb } } })));
+      const view = render(<PhoneViewer interactive toolbar />);
+      await deliver(usb ? 60 : 50);
+      const surface = screen.getByRole('application', SURFACE);
+      for (const x of [100, 150, 200, 250]) {
+        fireEvent.pointerDown(surface, { pointerId: 1, button: 0, clientX: x, clientY: 300 });
+        fireEvent.pointerUp(surface, { pointerId: 1, clientX: x, clientY: 300 });
+      }
+      await waitFor(() => expect(bodies).toHaveLength(1));
+      const expected = usb ? [100, 150, 200] : [100]; // at most three in all
+      for (let i = 0; i < expected.length; i += 1) {
+        await waitFor(() => expect(answers).toHaveLength(i + 1));
+        await act(async () => answers[i]!());
+      }
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+      expect(bodies.map((b) => b.action.x)).toEqual(expected);
+      view.unmount();
+    }
+  });
+
   it('a flick (released while moving) pages with the long swipe; a slow drag keeps its own points', async () => {
     const { bodies } = actionRoute();
     render(<PhoneViewer interactive toolbar />);

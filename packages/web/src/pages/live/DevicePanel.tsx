@@ -93,6 +93,7 @@ export function DevicePanel({ manual, typeFieldRef }: DevicePanelProps) {
   const settings = useAppStore((s) => s.settings);
   const session = useAppStore((s) => s.session);
   const stream = useAppStore((s) => s.stream);
+  const usb = status?.server.usb === true;
   const frame = useAppStore((s) => s.frame);
   const live = useLiveScreen();
   const activeTask = useActiveTask();
@@ -184,13 +185,13 @@ export function DevicePanel({ manual, typeFieldRef }: DevicePanelProps) {
         />
       </Section>
 
-      <Section title={t('live.device.updates')} description={live.flowing ? t('live.device.updatesLiveNote') : t('live.device.updatesNote')}>
+      <Section title={t('live.device.updates')} description={live.flowing ? t(usb ? 'live.device.updatesLiveUsbNote' : 'live.device.updatesLiveNote') : t('live.device.updatesNote')}>
         <KeyValueList
           dense
           items={[
             {
               label: t('live.device.mode'),
-              value: stream?.mode === 'live-screencapturekit' ? t('live.device.modeLive') : t('live.device.modePolling'),
+              value: stream?.mode === 'live-screencapturekit' ? t(usb ? 'live.device.modeLiveUsb' : 'live.device.modeLive') : t('live.device.modePolling'),
             },
             {
               label: t('live.device.liveView'),

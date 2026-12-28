@@ -27,6 +27,7 @@ import {
   type TouchMode,
 } from '../../lib/gestures';
 import { useI18n } from '../../lib/i18n';
+import { useAppStore } from '../../state/store';
 import { sendManualAction } from './phone-actions';
 
 export type { TouchMode } from '../../lib/gestures';
@@ -62,6 +63,8 @@ interface Ripple {
 
 type Line = { from: { x: number; y: number }; to: { x: number; y: number } };
 
+/** Over USB touches made while one is still being sent wait their turn, up to this many in all. */
+const USB_MAX_TOUCHES = 3;
 const FLICK_TRAIL_MS = 260;
 const FLICK_KEYS = 'ArrowUp ArrowDown ArrowLeft ArrowRight';
 
@@ -71,7 +74,9 @@ export function TouchSurface({ imageRef, meta, natural, mode, keyboardFlicks = f
   const { t } = useI18n();
   const surfaceRef = useRef<HTMLDivElement>(null);
   const gesture = useRef<Gesture | null>(null);
+  const usb = useAppStore((s) => s.status?.server.usb === true);
   const busy = useRef(false);
+  const touches = useRef({ open: 0, last: Promise.resolve(true) });
   const flickTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [trail, setTrail] = useState<Line | null>(null);
   const [flick, setFlick] = useState<Line | null>(null);
@@ -128,14 +133,25 @@ export function TouchSurface({ imageRef, meta, natural, mode, keyboardFlicks = f
   };
 
   const send = async (action: DeviceAction) => {
-    busy.current = true;
+    const queue = touches.current;
+    const before = queue.open > 0 ? queue.last : null;
+    queue.open += 1;
+    busy.current = queue.open >= (usb ? USB_MAX_TOUCHES : 1);
     setSending(true);
-    try {
+    const sent = (async () => {
+      // After one that failed, those waiting behind it are dropped: they were meant for another screen.
+      if (before && !(await before)) return false;
       const result = await sendManualAction(action, { geometryId: geometry?.geometryId ?? null, frameSeq: meta.seq });
       onSent?.(result);
+      return result?.ok === true;
+    })();
+    queue.last = sent.catch(() => false);
+    try {
+      await sent;
     } finally {
-      busy.current = false;
-      setSending(false);
+      queue.open -= 1;
+      busy.current = queue.open >= (usb ? USB_MAX_TOUCHES : 1);
+      setSending(queue.open > 0);
     }
   };
 

@@ -271,6 +271,7 @@ export const enMessages: Record<string, string> = {
   'viewer.resume.failed': 'Couldn’t resume iPhone Mirroring',
   'viewer.stats.polling': 'Polling · {fps} fps · {latency} ms',
   'viewer.stats.live': 'Live · ScreenCaptureKit · {fps} fps · {latency} ms',
+  'viewer.stats.liveUsb': 'Live · USB · {fps} fps',
   'viewer.stats.paused': 'Polling paused — {reason}',
   'viewer.liveConflict':
     'Live view is off for this session: it made Mirroir report iPhone Mirroring as paused, which blocks control. The screen is updated with Mirroir screenshots instead. Turn Live view off and on again in Settings › iPhone Connection to retry.',
@@ -742,6 +743,7 @@ export const arMessages: Record<string, string> = {
   'viewer.resume.failed': 'تعذّر استئناف iPhone Mirroring',
   'viewer.stats.polling': 'التقاط دوري · {fps} إطار/ث · {latency} مللي ثانية',
   'viewer.stats.live': 'مباشر · ScreenCaptureKit · {fps} إطار/ث · {latency} مللي ثانية',
+  'viewer.stats.liveUsb': 'مباشر · USB · {fps} إطار/ث',
   'viewer.stats.paused': 'الالتقاط متوقف مؤقتًا — {reason}',
   'viewer.liveConflict':
     'العرض المباشر متوقف في هذه الجلسة: لأنه جعل Mirroir يُبلغ أن iPhone Mirroring متوقف مؤقتًا، وهذا يمنع التحكم. تُحدَّث الشاشة بلقطات يلتقطها Mirroir بدلًا منه. لإعادة المحاولة، أوقف العرض المباشر ثم شغّله من جديد في الإعدادات › اتصال iPhone.',
