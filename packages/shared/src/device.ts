@@ -131,6 +131,8 @@ export interface FrameMeta {
   source?: FrameSource;
   /** When the backend received the frame (live frames). */
   receivedAt?: number;
+  /** The iPhone takes live touches on this picture (USB only; LiveTouchMessage). */
+  touch?: boolean;
 }
 
 /**
@@ -150,6 +152,23 @@ export type LiveFrameHeader = FrameMeta & {
   /** H.265 only: the WebCodecs codec string. */
   codec?: string;
 };
+
+/**
+ * What a client sends on `/ws/screen` for a finger on a picture with `touch`:
+ * down, then its position whenever it moves and at least every 250 ms, then up.
+ * `x` and `y` are points on the iPhone's screen. `id` counts the client's touches.
+ */
+export type LiveTouchMessage =
+  | { touch: 'down'; id: number; x: number; y: number; geometryId: string }
+  | { touch: 'move' | 'up'; id: number; x: number; y: number }
+  | { touch: 'cancel'; id: number };
+
+/** Header of a `/ws/screen` message (one empty byte follows): this touch is not allowed, or not any more. */
+export interface LiveTouchRefusal {
+  touchRefused: number;
+  code: string;
+  message: string;
+}
 
 /**
  * Header of a `/ws/screen` message with the iPhone's sound (USB only) instead of

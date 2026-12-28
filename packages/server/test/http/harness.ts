@@ -127,7 +127,8 @@ export function createFakes() {
     activeRun: vi.fn(() => null),
     stop: vi.fn(),
   };
-  return { device, mirroir, stream, agents, workflows };
+  const touch = { down: vi.fn(), move: vi.fn(), up: vi.fn(), cancel: vi.fn() } satisfies AppContext['touch'];
+  return { device, mirroir, stream, agents, workflows, touch };
 }
 
 export type Fakes = ReturnType<typeof createFakes>;
@@ -184,6 +185,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
     device: fakes.device as unknown as DeviceController,
     stream: fakes.stream as unknown as ScreenStream,
     live,
+    touch: fakes.touch,
     approvals,
     screenshots,
     agents: fakes.agents as unknown as AgentServiceApi,

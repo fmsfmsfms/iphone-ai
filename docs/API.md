@@ -147,7 +147,17 @@ Client → server: `ClientEvent`:
 Binary live frames from the ScreenCaptureKit capture helper. Same rules as `/ws`: session
 cookie, matching `Origin`, `Host` check; any authenticated session may view (remote
 view-only sessions included). Opening it does not start capture — the `/ws` `viewer`
-messages do. Clients send nothing (pings/messages only prove liveness).
+messages do. Clients may send JSON text messages:
+
+| Message | Meaning |
+|---|---|
+| `{ sound: boolean }` | This client can play the iPhone's sound (USB only) |
+| `{ key: true }` | Asks for a key picture (H.265 only) |
+| `{ touch: 'down', id, x, y, geometryId }` | A finger comes down on a picture whose header has `touch: true` (USB only); points on the iPhone's screen |
+| `{ touch: 'move' \| 'up', id, x, y }`, `{ touch: 'cancel', id }` | The same finger; send `move` at least every 250 ms, or it is lifted after 1.5 s |
+
+A touch that is not allowed, or not any more, is answered with the header
+`{ touchRefused: id, code, message }` and one empty byte.
 
 Each server → client message is **binary**:
 

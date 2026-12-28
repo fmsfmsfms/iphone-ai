@@ -68,6 +68,8 @@ SHA-256 against nodejs.org's published checksums before bundling it.
   arrow keys page (↑ = next item), a drag in Long press mode = click-drag for sliders,
   and Long-press / Double-tap modes. Home, Back, App Switcher,
   Spotlight, Open app, and a text field for typing are in the left panel.
+- On Windows with the smooth video, the mouse is a finger on the iPhone while you hold the button:
+  what you drag moves along, holding is a long press, and a swipe up from the bottom edge goes Home.
 - Touches are refused if the iPhone Mirroring window changed size since the frame you
   clicked on — refresh and try again.
 

@@ -296,6 +296,81 @@ describe('WebSocket /ws/screen (fake capture helper)', () => {
     await expect(h.local.app.injectWS('/ws%2Fscreen', { headers: { cookie, host: LOCAL_HOST } })).rejects.toThrow(/40[34]/);
   });
 
+  describe('the user’s finger', () => {
+    const connect = async (how: { cookie: string; origin: string; host: string }, server = h.local) => {
+      const ws = await server.app.injectWS('/ws/screen', { headers: how });
+      const refusals: Record<string, unknown>[] = [];
+      ws.on('message', (data) => {
+        const header = decodeLiveFrameMessage(data as Buffer).header as unknown as Record<string, unknown>;
+        if ('touchRefused' in header) refusals.push(header);
+      });
+      return { ws, refusals, send: (message: unknown) => ws.send(JSON.stringify(message)) };
+    };
+    const local = () => connect({ cookie, origin: LOCAL_ORIGIN, host: LOCAL_HOST });
+    const down = { touch: 'down', id: 1, x: 10, y: 20, geometryId: '402x874' };
+
+    it('is passed on as it moves, and lifted when the window goes away', async () => {
+      h.ctx.settings.mutate((draft) => {
+        draft.permissions.manualControlEnabled = true;
+      });
+      const { ws, send } = await local();
+      const { touch } = h.fakes;
+      send({ ...down, x: 'a' }); // malformed
+      send({ touch: 'down', id: 1, x: 10, y: 20 });
+      send(down);
+      send({ touch: 'move', id: 1, x: 11, y: 21 });
+      send({ touch: 'move', id: 7, x: 0, y: 0 }); // not this touch
+      send({ touch: 'up', id: 1, x: 12, y: 22 });
+      send({ touch: 'move', id: 1, x: 0, y: 0 }); // it is over
+      send({ ...down, id: 2 });
+      await waitFor(() => touch.down.mock.calls.length === 2);
+      const owner = touch.down.mock.calls[0]![0];
+      expect(touch.down.mock.calls[0]).toEqual([owner, { x: 10, y: 20 }, expect.objectContaining({ actor: 'user', geometryId: '402x874', decision: expect.objectContaining({ verdict: 'allow' }) })]);
+      expect(touch.move.mock.calls).toEqual([[owner, { x: 11, y: 21 }]]);
+      expect(touch.up.mock.calls).toEqual([[owner, { x: 12, y: 22 }]]);
+      expect(touch.cancel).not.toHaveBeenCalled();
+      ws.terminate();
+      await waitFor(() => touch.cancel.mock.calls.length === 1);
+      expect(touch.cancel).toHaveBeenCalledWith(owner);
+    });
+
+    it('says so when it is not allowed, and then takes no more of it', async () => {
+      const { ws, send, refusals } = await local();
+      const { touch } = h.fakes;
+      touch.move.mockImplementation(() => {
+        throw Object.assign(new Error('Emergency stop is engaged.'), { code: 'stop_latched' });
+      });
+      send(down);
+      send({ touch: 'move', id: 1, x: 11, y: 21 });
+      send({ touch: 'move', id: 1, x: 12, y: 22 });
+      send({ touch: 'up', id: 1, x: 12, y: 22 });
+      await waitFor(() => refusals.length > 0);
+      await sleep(50);
+      expect(refusals).toEqual([{ touchRefused: 1, code: 'stop_latched', message: 'Emergency stop is engaged.' }]);
+      expect(touch.move).toHaveBeenCalledTimes(1);
+      expect(touch.up).not.toHaveBeenCalled();
+      expect(touch.cancel).toHaveBeenCalledTimes(1);
+      ws.terminate();
+    });
+
+    it('comes from a remote device only while remote control is on', async () => {
+      await h.setPasscode();
+      h.ctx.settings.mutate((draft) => {
+        draft.remote.enabled = true;
+        draft.remote.bindAddress = REMOTE_ADDRESS;
+        draft.remote.allowRemoteControl = false;
+      });
+      const server = h.remoteServer();
+      const login = await loginRemote(h, server);
+      const { ws, send, refusals } = await connect({ cookie: login, origin: `http://${REMOTE_HOST}`, host: REMOTE_HOST }, server);
+      send(down);
+      await waitFor(() => refusals.length === 1);
+      expect(refusals[0]).toMatchObject({ touchRefused: 1, code: 'view_only' });
+      expect(h.fakes.touch.down).not.toHaveBeenCalled();
+      ws.terminate();
+    });
+  });
+
   it('sends the latest frame immediately on connect, then streams new frames', async () => {
     startLive();
     await waitFor(() => h.ctx.live.latest() !== null, { message: 'no live frame from the fake helper' });

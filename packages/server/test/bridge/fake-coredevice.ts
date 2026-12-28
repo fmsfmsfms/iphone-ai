@@ -11,7 +11,7 @@ import { encodeMessage, FLAG, XpcReader, type XpcAnswer, type XpcDict } from '..
 const HOST = 'fd00:1::2';
 const PHONE = 'fd00:1::1';
 const TUNNEL_PORT = 50100;
-const PORTS = { directory: 58783, display: 50001, info: 50002 };
+const PORTS = { directory: 58783, display: 50001, info: 50002, touch: 50003 };
 /** VPS, SPS and PPS as far as anything reads them: main profile, level 5.0. */
 const HEADERS = ['4001ffff', '420101016000000300b00000030000030096a0', '4401c0'].map((h) => Buffer.from(h, 'hex'));
 /** What the iPhone adds to the end of every slice. */
@@ -39,6 +39,10 @@ export class FakeCoreDevice {
   /** The service refuses to start this stream. */
   refuse: 'video' | 'audio' | null = null;
   withDisplay = true;
+  withTouch = true;
+  /** The touches that counted: phase, x, y, edge, display. Without the video the iPhone drops them. */
+  readonly touches: number[][] = [];
+  droppedTouches = 0;
   /** Loses the next packets from the host. */
   lose = 0;
   readonly streams = new Map<number, Stream>();
@@ -121,6 +125,13 @@ export class FakeCoreDevice {
       const display = (displayId: number, size: number[], active: boolean, currentOrientation: string) => ({ displayId, active, external: false, pointScale: 3, currentMode: { size }, currentOrientation });
       return { 'CoreDevice.output': { displays: [display(2, [1878, 2670], false, 'rot0'), display(1, [1206, 2622], true, this.orientation)] } };
     }
+    if (port === PORTS.touch) {
+      const { pointOne, eventType, edge, target } = body.payload as { pointOne: { x: number; y: number }; eventType: number; edge: number; target: number };
+      const known = body.messageType === 'IndigoDigitizerEvent' && body.featureIdentifier === 'com.apple.coredevice.feature.remote.hid.digitizer';
+      if (known && [...this.streams.values()].some((s) => s.type === 'video')) this.touches.push([eventType, pointOne.x, pointOne.y, edge, target]);
+      else this.droppedTouches += 1;
+      return null;
+    }
     const action = String(body['CoreDevice.actionIdentifier']).replace('com.apple.coredevice.action.', '');
     const input = body['CoreDevice.input'] as Dict;
     this.actions.push(action === 'mediastreamstart' ? `start ${String(input.type)}` : action);
@@ -170,7 +181,7 @@ export class FakeCoreDevice {
   }
 
   directory(): XpcDict {
-    const services = { 'com.apple.coredevice.deviceinfo': PORTS.info, ...(this.withDisplay ? { 'com.apple.coredevice.displayservice': PORTS.display } : {}) };
+    const services = { 'com.apple.coredevice.deviceinfo': PORTS.info, ...(this.withDisplay ? { 'com.apple.coredevice.displayservice': PORTS.display } : {}), ...(this.withTouch ? { 'com.apple.coredevice.hid.indigo': PORTS.touch } : {}) };
     return { MessageType: 'Handshake', Properties: { UniqueDeviceID: 'x' }, Services: Object.fromEntries(Object.entries(services).map(([name, port]) => [name, { Port: String(port) }])) };
   }
 }

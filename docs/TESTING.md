@@ -22,21 +22,23 @@ Last full run: 2026-10-15, v0.8.0, with the official Node 22 toolchain (`source 
 
 ### Windows
 
-Run 2026-12-28, v0.15.0 (the Windows app: v0.16.0), on Windows 11 with Node 24.15.0 (not the bundled Node 22, which
+Run 2026-12-28, v0.17.0, on Windows 11 with Node 24.15.0 (not the bundled Node 22, which
 `package:mac` only fetches for macOS). MOCK only: these suites use a simulated iPhone
 (`test/bridge/fake-iphone.mjs`); the real one is under "Real device". The macOS suites above were
 not re-run for this version.
 
 | Suite | Result |
 |---|---|
-| Backend unit + integration (MOCK), incl. the USB bridge | 677 passed, 9 skipped |
-| UI unit (jsdom) | 351 passed |
+| Backend unit + integration (MOCK), incl. the USB bridge | 704 passed, 9 skipped |
+| UI unit (jsdom) | 356 passed |
 | Browser E2E (installed Chrome, `E2E_BROWSER_CHANNEL=chrome`) | 25 passed, in four parallel groups |
 | Built backend + bridge, input on the simulated iPhone (v0.12.0) | with manual control off, a tap is refused and nothing arrives; with it on, tap and typing arrive; STOP after 1.3 s let 80 of 300 characters through, and input stayed refused |
 | Built backend + bridge on a PC without Apple's USB driver (v0.11.0) | reports the missing driver and how to install it |
 | `pnpm dev` (v0.10.0) | starts, reloads on a source change, and Ctrl-C stops it; the mock received the stop both times |
 | Windows app, unit (`cd src-windows && cargo test`) | 8 passed |
-| Packaged Windows app with the simulated iPhone and a made-up H.265 clip | window after 1.3 s; picture 1398×2034, about 39 per second; sound starts without a click; a second start only shows the first window; closing it stops everything, and so does ending it by force; after a backend crash the error page and *Try Again* work; go-ios is started again after 5 s, then 10 s |
+| Packaged Windows app, live touch on the simulated iPhone (v0.17.0) | tap, drag of 65 reports, swipe from the bottom edge and holding for 2.5 s: every report arrived, in order, 0–1 ms after the window sent it (14 ms for the first tap); STOP lifted a held finger after 5 ms, and so did leaving the page |
+| Live touch on a real iPhone | **not run yet**; only the list of its services was read |
+| Packaged Windows app with the simulated iPhone and a made-up H.265 clip (v0.16.0) | window after 1.3 s; picture 1398×2034, about 39 per second; sound starts without a click; a second start only shows the first window; closing it stops everything, and so does ending it by force; after a backend crash the error page and *Try Again* work; go-ios is started again after 5 s, then 10 s |
 | Windows app starting WebDriverAgent on a real iPhone | **not run yet** |
 | Mac shell (`src-tauri`) | macOS only |
 

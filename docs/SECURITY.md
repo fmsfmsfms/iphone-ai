@@ -24,7 +24,12 @@ phone that you did not allow, and so that you can always stop it.
   and offers only the input tools listed there. No file means no input.
 - An input request is never repeated, except when WebDriverAgent refused it because it did not
   know the session, in which case nothing had happened. Each gesture is sent complete, ending
-  with the finger lifted, and typing goes in pieces of 20 characters, so STOP ends it quickly.
+  with the finger lifted (live touch is the exception, see the next point), and typing goes in pieces of 20 characters, so STOP ends it quickly.
+- **Live touch** sends your finger while it moves, past the bridge, through the process that brings
+  the video. It is for people only; the AI and workflows cannot use it. It needs manual control
+  and a permission file that allows taps and swipes, and all rules are checked again for every
+  movement. STOP, an AI task that takes over, a closed window or 1.5 s of silence lift the finger.
+  A remote device needs *Allow remote control* for it, as for every touch.
 - Without input tools the bridge only reads, with one exception: when it finds WebDriverAgent's
   reading depth left at 1, it opens a session and sets it back. That touches nothing on the iPhone.
 - Typed text is not logged by the bridge, does not appear in its answers or errors, and avoids

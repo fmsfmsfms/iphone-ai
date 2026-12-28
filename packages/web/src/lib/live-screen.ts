@@ -21,13 +21,14 @@
 // - Over USB (Windows) the pictures are H.265 video when the browser can play it
 //   (lib/video-player.ts): each builds on the one before, so none is dropped
 //   between two key pictures. The same connection carries the iPhone's sound
-//   (lib/phone-sound.ts) and then stays open without a viewer.
+//   (lib/phone-sound.ts) and then stays open without a viewer. The user's finger
+//   goes the other way on it, as it moves (startTouch).
 // - Frames go straight to subscribed canvases (no React render per frame);
 //   React reads a throttled snapshot: the frame shape (size, scale, geometry),
 //   whether frames are flowing (one shown in the last 2 s), client-measured
 //   fps and latency.
 
-import { WS_SCREEN_PATH, type FrameMeta, type WindowGeometry } from '@iphone-ai/shared';
+import { WS_SCREEN_PATH, type FrameMeta, type LiveTouchMessage, type LiveTouchRefusal, type WindowGeometry } from '@iphone-ai/shared';
 import { useSyncExternalStore } from 'react';
 
 import { appStore, type StoreState } from '../state/store';
@@ -42,6 +43,8 @@ export const STATS_WINDOW_MS = 2000;
 /** How often the React snapshot refreshes its numbers while frames flow. */
 export const STATS_PUBLISH_MS = 500;
 const MAX_HEADER_BYTES = 64 * 1024;
+/** A finger that does not move is reported this often, so that the iPhone is not left with it. */
+export const TOUCH_REPEAT_MS = 250;
 /** After this many decoder failures in a row the browser gets JPEGs instead of video. */
 const MAX_VIDEO_FAILURES = 3;
 
@@ -99,6 +102,7 @@ export function parseFrameHeader(value: unknown): FrameMeta | null {
     geometry: parseGeometry(h['geometry']),
     source: 'screencapturekit',
     receivedAt: received,
+    ...(h['touch'] === true ? { touch: true } : {}),
   };
 }
 
@@ -151,6 +155,11 @@ function toSoundMessage({ header, body }: { header: unknown; body: Uint8Array<Ar
   if (!isFiniteNumber(rate) || rate < 8000 || rate > 96000 || (channels !== 1 && channels !== 2)) return null;
   // A copy: samples must start at an even address.
   return { rate, channels, samples: new Int16Array(body.slice(0, body.byteLength & ~1).buffer) };
+}
+
+function toRefusal(header: unknown): LiveTouchRefusal | null {
+  const h = (header ?? {}) as Partial<LiveTouchRefusal>;
+  return isFiniteNumber(h.touchRefused) ? { touchRefused: h.touchRefused, code: String(h.code), message: String(h.message) } : null;
 }
 
 export function screenWsUrl(location: Pick<Location, 'protocol' | 'host'> = window.location): string {
@@ -228,6 +237,13 @@ export function chooseFrameSource(live: { flowing: boolean; capturedAt: number |
 // ---------------------------------------------------------------------------
 // Client
 // ---------------------------------------------------------------------------
+
+/** A finger on the iPhone's screen; every call goes out at once. */
+export interface TouchHandle {
+  move(point: { x: number; y: number }): void;
+  up(point: { x: number; y: number }): void;
+  cancel(): void;
+}
 
 export type LiveSocketState = 'idle' | 'connecting' | 'open' | 'reconnecting';
 
@@ -345,6 +361,7 @@ function sameShape(view: LiveView | null, frame: LiveFrame): view is LiveView {
     a.widthPx === b.widthPx &&
     a.heightPx === b.heightPx &&
     a.pxPerPt === b.pxPerPt &&
+    a.touch === b.touch &&
     (a.geometry?.geometryId ?? null) === (b.geometry?.geometryId ?? null)
   );
 }
@@ -372,6 +389,8 @@ export class LiveScreenClient {
   private videoFailures = 0;
   private keyRequestedAt = 0;
   private soundReady = false;
+  private touchCount = 0;
+  private touch: { id: number; timer: ReturnType<typeof setInterval>; onEnd: (refusal: LiveTouchRefusal | null) => void } | null = null;
   private samples: { at: number; value: number }[] = [];
   private lastShown: { seq: number; capturedAt: number; at: number } | null = null;
   private readonly cleanups: (() => void)[] = [];
@@ -457,6 +476,11 @@ export class LiveScreenClient {
   receive(data: unknown): void {
     const parts = splitMessage(data);
     if (!parts) return;
+    const refusal = toRefusal(parts.header);
+    if (refusal) {
+      if (this.touch?.id === refusal.touchRefused) this.endTouch(refusal);
+      return;
+    }
     const sound = toSoundMessage(parts);
     if (sound) {
       this.deps.sound.play(sound.samples, sound.rate, sound.channels);
@@ -475,6 +499,46 @@ export class LiveScreenClient {
       return;
     }
     void this.decodeAndShow(message);
+  }
+
+  // --- touch ---------------------------------------------------------------
+
+  /**
+   * Puts the finger on the iPhone's screen (points of the frame's geometry), for
+   * frames with `meta.touch`. Null without a connection. `onEnd` is called when it
+   * was lifted from the other side: refused, or the connection is gone.
+   */
+  startTouch(point: { x: number; y: number }, geometryId: string, onEnd: (refusal: LiveTouchRefusal | null) => void): TouchHandle | null {
+    if (this.state.socket !== 'open') return null;
+    this.endTouch(null);
+    const id = ++this.touchCount;
+    let last = point;
+    const mine = () => this.touch?.id === id;
+    const report = () => this.send({ touch: 'move', id, x: last.x, y: last.y });
+    this.touch = { id, onEnd, timer: setInterval(report, TOUCH_REPEAT_MS) };
+    this.send({ touch: 'down', id, x: point.x, y: point.y, geometryId });
+    const finish = (message: LiveTouchMessage) => {
+      if (!mine()) return;
+      clearInterval(this.touch!.timer);
+      this.touch = null;
+      this.send(message);
+    };
+    return {
+      move: (to) => {
+        last = to;
+        if (mine()) report();
+      },
+      up: (to) => finish({ touch: 'up', id, x: to.x, y: to.y }),
+      cancel: () => finish({ touch: 'cancel', id }),
+    };
+  }
+
+  private endTouch(refusal: LiveTouchRefusal | null): void {
+    const touch = this.touch;
+    if (!touch) return;
+    clearInterval(touch.timer);
+    this.touch = null;
+    touch.onEnd(refusal);
   }
 
   // --- connection ----------------------------------------------------------
@@ -514,6 +578,7 @@ export class LiveScreenClient {
     socket.onclose = () => {
       if (this.socket !== socket) return;
       this.socket = null;
+      this.endTouch(null);
       this.stopVideo();
       this.setState({ socket: 'reconnecting' });
       this.scheduleReconnect();
@@ -542,6 +607,7 @@ export class LiveScreenClient {
     this.stopVideo();
     const socket = this.socket;
     this.socket = null;
+    this.endTouch(null);
     if (socket) {
       socket.onopen = null;
       socket.onmessage = null;
@@ -556,7 +622,7 @@ export class LiveScreenClient {
     this.setState({ socket: 'idle' });
   }
 
-  private send(message: Record<string, boolean>): void {
+  private send(message: { sound: boolean } | { key: boolean } | LiveTouchMessage): void {
     try {
       this.socket?.send?.(JSON.stringify(message));
     } catch {

@@ -80,6 +80,7 @@ export class DeviceError extends Error {
       | 'mcp_unavailable'
       | 'screen_capture_unavailable'
       | 'aborted'
+      | 'busy'
       | 'lease_paused'
       | 'tool_failed',
     readonly status = 409,
@@ -150,6 +151,9 @@ const LEASE_PAUSED_MESSAGE = 'The task was paused before this action ran; it was
 
 /** Tools of Mirroir that the USB bridge does not have. */
 const USB_MISSING_TOOLS = new Set(['scroll_to', 'open_url']);
+
+/** Live touches rely on the status that is read every 2 s; reading the texts of a screen can hold it up. */
+const TOUCH_STATUS_MS = 12_000;
 
 const POINTER_KINDS = new Set(['tap', 'double_tap', 'long_press', 'swipe', 'drag']);
 /** Max wait for the screen to settle before an AI observation (Mirroir screenshot settle_ms). */
@@ -536,6 +540,7 @@ export class DeviceController extends EventEmitter {
     this.stopReason = reason;
     const at = Date.now();
     this.hub.publish({ type: 'stop_engaged', reason, at });
+    this.emit('lift');
 
     // 1. Abort whoever holds control (AI task / workflow run).
     if (this.leaseRecord) {
@@ -643,6 +648,7 @@ export class DeviceController extends EventEmitter {
       // Over USB the finger really touches the end points, and iOS settles a paging feed itself.
       const page = usb && action.kind === 'swipe' && action.settle === true && info.geometry;
       const args = toolArgs(page ? touchPageSwipe({ ...action, durationMs: action.durationMs ?? PAGE_FLICK_DURATION_MS }, page.widthPt, page.heightPt) : action);
+      this.emit('lift');
       const started = Date.now();
       let outcome: ToolCallOutcome;
       try {
@@ -676,6 +682,29 @@ export class DeviceController extends EventEmitter {
       this.emit('action', { action, ctx, ok: outcome.ok });
       return { ok: outcome.ok, tool, durationMs, message: outcome.text, focusChanged };
     }, ctx.signal);
+  }
+
+  /**
+   * The rules of perform() for a finger that the user holds on the screen
+   * (live-touch.ts). `first`: it comes down now. Returns the size of the screen.
+   */
+  assertTouch(action: Extract<DeviceAction, { kind: 'tap' }>, ctx: ActionContext, first: boolean): { width: number; height: number } {
+    this.assertAuthorized(action, ctx);
+    const { state, geometry, checkedAt } = this.mirroring;
+    if (!first) return { width: geometry?.widthPt ?? 0, height: geometry?.heightPt ?? 0 };
+    const { allow } = buildPermissionFile(this.settings.get());
+    if (!this.mirroir.usesUsbBridge || !allow.includes('tap') || !allow.includes('swipe')) throw new DeviceError('Live touch is not allowed.', 'not_authorized', 403);
+    // A reading may be late while an action runs; then the iPhone is busy anyway.
+    if (this.running?.mutating || this.queue.some((job) => job.mutating)) throw new DeviceError('The iPhone is still busy with the last action. Try again.', 'busy');
+    if (state !== 'connected' || Date.now() - (checkedAt ?? 0) > TOUCH_STATUS_MS) throw new DeviceError('The iPhone is not available.', 'not_connected');
+    this.assertGeometry(action, ctx, geometry);
+    return { width: geometry!.widthPt, height: geometry!.heightPt };
+  }
+
+  /** The finger was lifted: `action` is what it did. */
+  finishTouch(action: DeviceAction, ctx: ActionContext, failure: string | null, durationMs: number): void {
+    this.recordAction(action, ctx, failure === null, durationMs, failure ?? 'Touched live');
+    this.emit('action', { action, ctx, ok: failure === null });
   }
 
   /**

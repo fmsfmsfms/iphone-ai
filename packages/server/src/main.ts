@@ -45,6 +45,7 @@ import { DeviceController } from './device/device-controller.js';
 import { InputHelper, resolveInputHelper } from './device/input-helper.js';
 import { streamCommand } from './bridge/command.js';
 import { LiveCapture, resolveCaptureHelper } from './device/live-capture.js';
+import { LiveTouch } from './device/live-touch.js';
 import { ScreenStream } from './device/screen-stream.js';
 import { startLocalServer } from './http/server.js';
 import { MirroirManager } from './mcp/mirroir-manager.js';
@@ -158,6 +159,7 @@ async function main(): Promise<void> {
     device,
     stream,
     live,
+    touch: new LiveTouch(device, live),
     approvals,
     screenshots,
     agents,

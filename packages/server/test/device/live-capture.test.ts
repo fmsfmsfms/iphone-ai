@@ -258,6 +258,18 @@ describe('video and sound over USB', () => {
     expect(s.helper.starts()).toHaveLength(1);
   });
 
+  it('passes the finger on to the running helper; it comes down only on a picture that takes it', async () => {
+    const s = setup({}, { media: true });
+    expect(s.live.sendTouch('up', { x: 1, y: 2 })).toBe(false);
+    s.viewers.count = 1;
+    s.live.evaluate();
+    await waitFor(() => s.frames.length > 0);
+    expect(s.live.sendTouch('down', { x: 1, y: 2 })).toBe(false);
+    expect(s.live.sendTouch('move', { x: 1.23456, y: 2 })).toBe(true);
+    await waitFor(() => s.helper.stdinLines().some((line) => line.includes('touch')));
+    expect(s.helper.stdinLines().filter((line) => line.includes('touch')).map((line) => JSON.parse(line) as unknown)).toEqual([{ cmd: 'touch', phase: 'move', x: 1.23, y: 2 }]);
+  });
+
   it('keeps the sound without a viewer, and stops with it', async () => {
     const s = setup({}, { media: true });
     s.live.setDemand({ video: true, sound: true });

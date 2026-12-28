@@ -4,6 +4,9 @@
 // (released while moving) pages (a click-drag in Long press mode;
 // lib/gestures.ts). While the screen is focused, the arrow keys page like a
 // flick (↑ = next item).
+// Over USB, on a picture that takes live touches (FrameMeta.touch), the pointer is
+// the finger itself in Tap mode: down, every move and up go out as they happen
+// (lib/live-screen.ts), and iOS decides what it was.
 
 import type { DeviceAction, FrameMeta } from '@iphone-ai/shared';
 import {
@@ -27,8 +30,9 @@ import {
   type TouchMode,
 } from '../../lib/gestures';
 import { useI18n } from '../../lib/i18n';
+import { liveScreen, type TouchHandle } from '../../lib/live-screen';
 import { useAppStore } from '../../state/store';
-import { sendManualAction } from './phone-actions';
+import { reportTouchRefusal, sendManualAction } from './phone-actions';
 
 export type { TouchMode } from '../../lib/gestures';
 
@@ -52,6 +56,8 @@ interface Gesture {
   moved: boolean;
   /** Recent pointer positions (window points) for the release speed. */
   samples: PointerSample[];
+  /** The finger on the iPhone while this is a live touch. */
+  live: TouchHandle | null;
 }
 
 interface Ripple {
@@ -81,6 +87,8 @@ export function TouchSurface({ imageRef, meta, natural, mode, keyboardFlicks = f
   const [trail, setTrail] = useState<Line | null>(null);
   const [flick, setFlick] = useState<Line | null>(null);
   const [ripples, setRipples] = useState<Ripple[]>([]);
+  /** Where the finger of a live touch is. */
+  const [finger, setFinger] = useState<{ x: number; y: number } | null>(null);
   const [sending, setSending] = useState(false);
   const [focused, setFocused] = useState(false);
   const hintId = useId();
@@ -91,6 +99,7 @@ export function TouchSurface({ imageRef, meta, natural, mode, keyboardFlicks = f
   useEffect(
     () => () => {
       if (flickTimer.current) clearTimeout(flickTimer.current);
+      gesture.current?.live?.cancel();
     },
     [],
   );
@@ -162,7 +171,15 @@ export function TouchSurface({ imageRef, meta, natural, mode, keyboardFlicks = f
     e.preventDefault();
     if (keyboardFlicks) e.currentTarget.focus({ preventScroll: true });
     e.currentTarget.setPointerCapture(e.pointerId);
+    // One that is still being sent goes first.
+    const live = meta.touch && mode === 'tap' && geometry && touches.current.open === 0 ? liveScreen.startTouch(point, geometry.geometryId, (refusal) => {
+      gesture.current = null;
+      setFinger(null);
+      if (refusal) reportTouchRefusal(refusal);
+    }) : null;
+    if (live) setFinger(toLocal(e.clientX, e.clientY));
     gesture.current = {
+      live,
       pointerId: e.pointerId,
       startClient: { x: e.clientX, y: e.clientY },
       lastClient: { x: e.clientX, y: e.clientY },
@@ -178,6 +195,11 @@ export function TouchSurface({ imageRef, meta, natural, mode, keyboardFlicks = f
     if (!g || g.pointerId !== e.pointerId) return;
     g.lastClient = { x: e.clientX, y: e.clientY };
     const point = map(e.clientX, e.clientY, true);
+    if (g.live) {
+      if (point) g.live.move(point);
+      setFinger(toLocal(e.clientX, e.clientY));
+      return;
+    }
     if (point) {
       const now = performance.now();
       g.samples.push({ point, t: now });
@@ -194,6 +216,13 @@ export function TouchSurface({ imageRef, meta, natural, mode, keyboardFlicks = f
     gesture.current = null;
     setTrail(null);
     if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+    if (g.live) {
+      const to = cancelled ? null : map(e.clientX, e.clientY, true);
+      if (to) g.live.up(to);
+      else g.live.cancel();
+      setFinger(null);
+      return;
+    }
     if (cancelled) return;
 
     const travelPx = distance(g.startClient, { x: e.clientX, y: e.clientY });
@@ -277,6 +306,9 @@ export function TouchSurface({ imageRef, meta, natural, mode, keyboardFlicks = f
           />
           <circle cx={line.from.x} cy={line.from.y} r={8} fill="rgb(10 132 255 / 0.35)" stroke="white" strokeWidth={2} />
         </svg>
+      ) : null}
+      {finger ? (
+        <span aria-hidden data-live-finger="" className="pointer-events-none absolute size-7 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/60 bg-white/25" style={{ left: finger.x, top: finger.y }} />
       ) : null}
       {ripples.map((r) => (
         <span key={r.id} className={`touch-ripple ${r.long ? 'touch-ripple--long' : ''}`} style={{ left: r.x, top: r.y }} />

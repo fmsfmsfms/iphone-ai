@@ -5,7 +5,7 @@ written with their help. Libraries installed through pnpm and cargo carry their 
 
 ## go-ios
 
-Parts of `packages/server/src/bridge/coredevice` (tunnel, RemoteXPC, display service) follow
+Parts of `packages/server/src/bridge/coredevice` (tunnel, RemoteXPC, display and touch services) follow
 [go-ios](https://github.com/danielpaulus/go-ios). The Windows app can also include its program
 `ios.exe`, unchanged.
 

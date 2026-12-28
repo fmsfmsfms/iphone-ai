@@ -3,7 +3,7 @@
 
 import { useCallback, useState } from 'react';
 
-import type { DeviceAction } from '@iphone-ai/shared';
+import type { DeviceAction, LiveTouchRefusal } from '@iphone-ai/shared';
 
 import { api, ApiError } from '../../lib/api';
 import { t } from '../../lib/i18n';
@@ -69,6 +69,14 @@ export async function restartMirroir(): Promise<void> {
 
 /** Codes that mean the touch was computed against an outdated screenshot. */
 export const GEOMETRY_ERROR_CODES = new Set(['geometry_changed', 'geometry_unknown', 'out_of_bounds']);
+
+/** A live touch (lib/live-screen.ts) that was not allowed. */
+export function reportTouchRefusal({ code, message }: LiveTouchRefusal): void {
+  if (GEOMETRY_ERROR_CODES.has(code)) {
+    notify('warning', t('viewer.touch.geometryChanged'), message);
+    void refreshScreen();
+  } else notify('warning', t('control.actionError'), message);
+}
 
 /**
  * Sends a manual device action. Geometry errors trigger a fresh screenshot;

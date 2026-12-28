@@ -91,6 +91,22 @@ describe('the live picture process', FLAKY_NODE, () => {
     expect(phone.requests).toEqual([]);
   });
 
+  it('puts the finger on the iPhone while the video runs, and lifts it at the end', async () => {
+    const core = new FakeCoreDevice();
+    phone.state.coredevice = core;
+    const live = start({ picture: 'video', sound: false });
+    await live.until(() => live.messages.some((m) => m.type === 'video' && m.header.touch === true));
+    expect(live.messages.find((m) => m.type === 'video')).not.toMatchObject({ header: { touch: true } });
+    live.send({ cmd: 'touch', phase: 'down', x: 201, y: 437 });
+    live.send({ cmd: 'touch', phase: 'hover', x: 201, y: 437 });
+    live.send({ cmd: 'touch', phase: 'move', x: 'a', y: 437 });
+    live.send({ cmd: 'touch', phase: 'move', x: 100.5, y: 437 });
+    await live.until(() => core.touches.length === 2);
+    live.child.stdin.end(); // the app is gone while the finger is down
+    expect(await live.exited).toBe(0);
+    expect(core.touches).toEqual([[0, 0.5, 0.5, 0, 1], [1, 0.25, 0.5, 0, 1], [2, 0.25, 0.5, 0, 1]]);
+  });
+
   it.each(['sideways', 'refused'])('shows WebDriverAgent’s pictures when the video is %s, and keeps the sound', async (why) => {
     const core = new FakeCoreDevice();
     if (why === 'sideways') core.orientation = 'rot90';

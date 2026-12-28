@@ -1,6 +1,7 @@
 // The iPhone's screen and sound through the tunnel (iOS 27 and later): starts
 // and stops the two streams, tells the iPhone that they arrive, and hands out
-// whole pictures and plain sound.
+// whole pictures and plain sound. While the screen comes, a finger can be put on
+// it (touch.ts).
 //
 // While the sound stream runs, the iPhone itself is silent. It plays again when
 // the stream is stopped, or some seconds after this process is gone.
@@ -13,6 +14,7 @@ import { coreDeviceRequest, DISPLAY_SERVICE, startStream, stopStreams, type Medi
 import { HevcAssembler, type Picture } from './hevc.js';
 import type { UdpSocket } from './net.js';
 import { listServices } from './remote-xpc.js';
+import { PhoneTouch, TOUCH_SERVICE, type TouchPoint } from './touch.js';
 import { openTunnel, type Tunnel } from './tunnel.js';
 
 const INFO_SERVICE = 'com.apple.coredevice.deviceinfo';
@@ -24,6 +26,11 @@ const IDLE_PICTURE_MS = 1000;
 const KEY_REQUEST_GAP_MS = 250;
 /** The iPhone reports about each stream every second. */
 const SILENCE_MS = 5000;
+/** The iPhone drops touches that come sooner after the start of the video. */
+const TOUCH_SETTLE_MS = 500;
+const TOUCH_RETRY_MS = 5000;
+/** A finger that nothing was heard of for this long is lifted (the same as in device/live-touch.ts). */
+const TOUCH_SILENCE_MS = 1500;
 /** Sound goes out in pieces of 20 ms. */
 const FRAMES_PER_PIECE = 2;
 
@@ -54,17 +61,25 @@ export interface MediaEvents {
   picture(picture: Picture, codec: string, screen: Screen): void;
   /** 16-bit stereo at 48 kHz. */
   sound(samples: Buffer): void;
+  /** The iPhone does not take touches this way. */
+  noTouch(error: unknown): void;
   closed(): void;
 }
 
 export class PhoneMedia {
   private readonly running: { video: Running | null; audio: Running | null } = { video: null, audio: null };
   private readonly lastReportAt = { video: 0, audio: 0 };
+  private touch: PhoneTouch | null = null;
+  private touchScreen: Screen | null = null;
+  private openTouchAt = Infinity;
+  private lastTouchAt = 0;
+  private touchClosing: Promise<void> = Promise.resolve();
 
   private constructor(
     private readonly tunnel: Tunnel,
     private readonly displayPort: number,
     private readonly infoPort: number,
+    private readonly touchPort: number | null,
     private readonly events: MediaEvents,
   ) {
     tunnel.onClose(() => {
@@ -79,7 +94,7 @@ export class PhoneMedia {
       const services = await listServices(tunnel.net, tunnel.servicePort);
       const [display, info] = [services.get(DISPLAY_SERVICE), services.get(INFO_SERVICE)];
       if (!display || !info) throw new UsbError('refused', 'Smooth video and sound need iOS 27 with Developer Mode.');
-      return new PhoneMedia(tunnel, display, info, events);
+      return new PhoneMedia(tunnel, display, info, services.get(TOUCH_SERVICE) ?? null, events);
     } catch (err) {
       tunnel.close();
       throw err;
@@ -105,6 +120,7 @@ export class PhoneMedia {
 
   async startVideo(screen: Screen): Promise<void> {
     const pictures = new HevcAssembler();
+    this.touchScreen = screen;
     await this.start('video', pictures, screen.displayId, (run, sequence, marker, payload) => {
       const picture = pictures.push(sequence, marker, payload);
       if (picture && pictures.codec) {
@@ -112,6 +128,34 @@ export class PhoneMedia {
         this.events.picture(picture, pictures.codec, screen);
       } else if (marker && pictures.needsKey) this.requestKeyPicture();
     });
+    this.openTouchAt = Date.now() + TOUCH_SETTLE_MS;
+  }
+
+  /** Touches reach the iPhone now. */
+  get takesTouches(): boolean {
+    return this.touch !== null && !this.touch.closed;
+  }
+
+  /** A finger on the screen that the video shows. */
+  sendTouch(phase: 'down' | 'move' | 'up', point: TouchPoint): void {
+    this.lastTouchAt = Date.now();
+    if (this.takesTouches) this.touch![phase](point);
+  }
+
+  private checkTouch(now: number): void {
+    if (this.touch?.closed) this.touch = null;
+    if (this.touch?.isDown && now - this.lastTouchAt > TOUCH_SILENCE_MS) this.touch.up();
+    if (this.touch || this.touchPort === null || now < this.openTouchAt) return;
+    const run = this.running.video;
+    this.openTouchAt = now + TOUCH_RETRY_MS;
+    PhoneTouch.open(this.tunnel.net, this.touchPort, this.touchScreen!).then(
+      (touch) => {
+        // Touches belong to one start of the video: the iPhone forgets them with it.
+        if (run && this.running.video === run) this.touch = touch;
+        else void touch.close();
+      },
+      (err: unknown) => this.events.noTouch(err),
+    );
   }
 
   async startAudio(): Promise<void> {
@@ -187,6 +231,7 @@ export class PhoneMedia {
       return;
     }
     if (run.pictures && now - run.lastPictureAt >= IDLE_PICTURE_MS && now - run.lastKeyRequestAt >= IDLE_PICTURE_MS) this.requestKeyPicture();
+    if (kind === 'video') this.checkTouch(now);
     if (now - this.lastReportAt[kind] < REPORT_MS) return;
     this.lastReportAt[kind] = now;
     this.sendReport(run);
@@ -205,6 +250,10 @@ export class PhoneMedia {
   private drop(kind: 'video' | 'audio'): Running | null {
     const run = this.running[kind];
     if (!run) return null;
+    if (kind === 'video' && this.touch) {
+      this.touchClosing = this.touch.close();
+      this.touch = null;
+    }
     clearInterval(run.timer);
     run.socket.close();
     this.running[kind] = null;
@@ -225,6 +274,7 @@ export class PhoneMedia {
 
   async close(): Promise<void> {
     await this.stopAll();
+    await this.touchClosing;
     this.tunnel.close();
   }
 }

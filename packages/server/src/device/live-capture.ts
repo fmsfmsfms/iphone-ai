@@ -20,9 +20,11 @@
 // On Windows bridge/stream.ts takes the helper's place: the same protocol, with
 // the picture coming over USB, plus:
 //   type 0x03 VIDEO   like FRAME, with {key, codec} in the header and one H.265
-//                     access unit instead of the JPEG
+//                     access unit instead of the JPEG; {touch: true} while the
+//                     iPhone takes live touches
 //   type 0x04 SOUND   16-bit stereo samples at 48 kHz
-// stdin: {"cmd":"media","picture":"video"|"jpeg"|"none","sound":bool}, {"cmd":"key"}.
+// stdin: {"cmd":"media","picture":"video"|"jpeg"|"none","sound":bool}, {"cmd":"key"},
+// {"cmd":"touch","phase":"down"|"move"|"up","x":…,"y":…} (points; device/live-touch.ts).
 // It then also runs without a viewer while a client plays the sound.
 //
 // Lifecycle: the helper runs while a viewer is visible or an AI task /
@@ -127,6 +129,7 @@ export interface HelperFrameHeader {
   /** VIDEO only. */
   key?: boolean;
   codec?: string;
+  touch?: boolean;
 }
 
 export type HelperMessage =
@@ -663,6 +666,17 @@ export class LiveCapture extends EventEmitter {
     this.command({ cmd: 'key' });
   }
 
+  /**
+   * Passes on the user's finger (device/live-touch.ts, which has checked it).
+   * False when it cannot reach the iPhone. A finger comes down only while the
+   * iPhone takes touches and the picture is live.
+   */
+  sendTouch(phase: 'down' | 'move' | 'up', point: { x: number; y: number }): boolean {
+    if (phase === 'down' && !(this.latestFrame?.meta.touch && this.isDelivering())) return false;
+    const round = (n: number) => Math.round(n * 100) / 100;
+    return this.command({ cmd: 'touch', phase, x: round(point.x), y: round(point.y) });
+  }
+
   private get soundWanted(): boolean {
     return this.media && this.demand.sound && this.settings.get().connection.screenshot.liveSound;
   }
@@ -684,13 +698,15 @@ export class LiveCapture extends EventEmitter {
   }
 
   /** To bridge/stream.ts; the macOS helper does not know these commands. */
-  private command(command: Record<string, unknown>): void {
+  private command(command: Record<string, unknown>): boolean {
     const session = this.session;
-    if (!this.media || !session || session.stopping || session.ended) return;
+    if (!this.media || !session?.child.stdin?.writable || session.stopping || session.ended) return false;
     try {
-      session.child.stdin?.write(`${JSON.stringify(command)}\n`);
+      session.child.stdin.write(`${JSON.stringify(command)}\n`);
+      return true;
     } catch {
       // the exit handler deals with a dead helper
+      return false;
     }
   }
 
@@ -1231,7 +1247,7 @@ export class LiveCapture extends EventEmitter {
       widthPx: header.pxW,
       heightPx: header.pxH,
       mimeType,
-      ...(mimeType === 'video/hevc' ? { key: header.key === true, codec: header.codec } : {}),
+      ...(mimeType === 'video/hevc' ? { key: header.key === true, codec: header.codec, ...(header.touch === true ? { touch: true } : {}) } : {}),
       pxPerPt: Math.round((header.pxW / header.ptW) * 10000) / 10000,
       geometry: matching,
       source: 'screencapturekit',

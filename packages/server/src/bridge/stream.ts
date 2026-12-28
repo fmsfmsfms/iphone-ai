@@ -10,8 +10,10 @@
 //    for a viewer that cannot play H.265, and while the iPhone is held sideways
 //    or refuses the first one (it does while an app uses the camera).
 //
-// This process only watches: it cannot touch the iPhone. Pictures and sound go
-// to stdout and nowhere else. It ends when stdin closes or says stop, and with
+// It also puts the user's finger on the screen while the iPhone's own video runs
+// (coredevice/touch.ts), but only as the app tells it on stdin: the app has
+// checked before that this is allowed (device/live-touch.ts). Pictures and sound
+// go to stdout and nowhere else. It ends when stdin closes or says stop, and with
 // a 'no_window' error when there is no picture; the app then tries again.
 
 import type { Socket } from 'node:net';
@@ -100,6 +102,10 @@ class LiveStream {
     this.media?.requestKeyPicture();
   }
 
+  touch({ phase, x, y }: { phase?: unknown; x?: unknown; y?: unknown }): void {
+    if ((phase === 'down' || phase === 'move' || phase === 'up') && Number.isFinite(x) && Number.isFinite(y)) this.media?.sendTouch(phase, { x: x as number, y: y as number });
+  }
+
   private check(): void {
     this.pending = true;
     this.wake();
@@ -153,10 +159,11 @@ class LiveStream {
     if (this.media || Date.now() < this.retryAt.tunnel) return;
     try {
       this.media = await PhoneMedia.open(this.usb, this.device, {
-        picture: (picture, codec, screen) => this.send(3, picture.data, screen, { key: picture.key, codec }),
+        picture: (picture, codec, screen) => this.send(3, picture.data, screen, { key: picture.key, codec, ...(this.media?.takesTouches ? { touch: true } : {}) }),
         sound: (samples) => {
           if (this.wanted.sound && !process.stdout.writableNeedDrain) process.stdout.write(message(4, samples));
         },
+        noTouch: (err) => this.note('The iPhone does not take live touches', err),
         closed: () => {
           this.media = null;
           this.retryAt.tunnel = Date.now() + CHECK_MS;
@@ -253,14 +260,15 @@ process.stdin.on('data', (text: string) => {
   const lines = (input + text).split('\n');
   input = lines.pop()!.slice(-1000);
   for (const line of lines) {
-    let command: { cmd?: unknown };
+    let command: { cmd?: unknown; phase?: unknown; x?: unknown; y?: unknown };
     try {
-      command = JSON.parse(line) as { cmd?: unknown };
+      command = JSON.parse(line) as typeof command;
     } catch {
       continue;
     }
     if (command.cmd === 'stop') quit();
     else if (command.cmd === 'key') live?.requestKeyPicture();
+    else if (command.cmd === 'touch') live?.touch(command);
     else if (command.cmd === 'media') {
       wanted = readWanted(command) ?? wanted;
       live?.want(wanted);

@@ -25,6 +25,7 @@ import type { AiProvider } from '../ai/types.js';
 import type { Database } from '../db/database.js';
 import type { DeviceController } from '../device/device-controller.js';
 import type { LiveCapture } from '../device/live-capture.js';
+import type { LiveTouch } from '../device/live-touch.js';
 import type { ScreenStream } from '../device/screen-stream.js';
 import type { MirroirManager } from '../mcp/mirroir-manager.js';
 import type { ApprovalBroker } from '../policy/approvals.js';
@@ -144,6 +145,8 @@ export interface AppContext {
   stream: ScreenStream;
   /** ScreenCaptureKit live frames (relayed on /ws/screen); unavailable without the capture helper. */
   live: LiveCapture;
+  /** The user's finger on the live picture (USB only). */
+  touch: Pick<LiveTouch, 'down' | 'move' | 'up' | 'cancel'>;
   approvals: ApprovalBroker;
   screenshots: ScreenshotStore;
   agents: AgentServiceApi;

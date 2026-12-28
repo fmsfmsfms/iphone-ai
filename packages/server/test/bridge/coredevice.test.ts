@@ -106,7 +106,7 @@ describe('the video and sound service', () => {
   let phone: FakeIPhone;
   let core: FakeCoreDevice;
   let media: PhoneMedia | null = null;
-  const seen = { pictures: [] as { key: boolean; screen: Screen }[], sound: [] as Buffer[], closed: 0 };
+  const seen = { pictures: [] as { key: boolean; screen: Screen }[], sound: [] as Buffer[], noTouch: 0, closed: 0 };
   beforeEach(async () => {
     core = new FakeCoreDevice();
     phone = await startFakeIPhone({ coredevice: core });
@@ -124,6 +124,7 @@ describe('the video and sound service', () => {
     media = await PhoneMedia.open(usb, (await usb.listDevices())[0]!, {
       picture: (picture, _codec, screen) => seen.pictures.push({ key: picture.key, screen }),
       sound: (samples) => seen.sound.push(samples),
+      noTouch: () => (seen.noTouch += 1),
       closed: () => (seen.closed += 1),
     });
     return media;
@@ -145,6 +146,66 @@ describe('the video and sound service', () => {
     await m.stopAll();
     expect(core.actions).toEqual(['start video', 'start audio', 'mediastreamstop']);
     expect(core.streams.size).toBe(0);
+  });
+
+  describe('takes the finger', () => {
+    async function touchable(): Promise<PhoneMedia> {
+      const m = await open();
+      expect(m.takesTouches).toBe(false);
+      m.sendTouch('down', { x: 1, y: 1 }); // too early: nothing is sent
+      await m.startVideo((await m.screen())!);
+      await waitFor(() => m.takesTouches);
+      return m;
+    }
+
+    it('as it moves, as parts of the screen, on the display that is shown', async () => {
+      const m = await touchable();
+      m.sendTouch('down', { x: 201, y: 437 });
+      m.sendTouch('move', { x: 100.5, y: 437 });
+      m.sendTouch('up', { x: 0, y: 900 });
+      m.sendTouch('move', { x: 5, y: 5 }); // no finger is down
+      await waitFor(() => core.touches.length === 3);
+      expect(core.touches).toEqual([[0, 0.5, 0.5, 0, 1], [1, 0.25, 0.5, 0, 1], [2, 0, 1, 0, 1]]);
+      expect(core.droppedTouches).toBe(0);
+    });
+
+    it.each([['bottom', 201, 873, 3], ['top', 201, 2, 1], ['left', 3, 437, 2], ['right', 400, 437, 4]])('from the %s edge, for the gestures of iOS', async (_name, x, y, edge) => {
+      const m = await touchable();
+      m.sendTouch('down', { x, y });
+      m.sendTouch('up', { x: 201, y: 437 });
+      await waitFor(() => core.touches.length === 2);
+      expect(core.touches.map((t) => t[3])).toEqual([edge, edge]);
+    });
+
+    it('and lifts it when nothing more is heard, once', async () => {
+      const m = await touchable();
+      m.sendTouch('down', { x: 201, y: 437 });
+      await waitFor(() => core.touches.length === 2, { timeoutMs: 4000 });
+      expect(core.touches[1]).toEqual([2, 0.5, 0.5, 0, 1]);
+      m.sendTouch('up', { x: 201, y: 437 });
+      await new Promise((r) => setTimeout(r, 100));
+      expect(core.touches).toHaveLength(2);
+    });
+
+    it('and lifts it before the video stops', async () => {
+      const m = await touchable();
+      m.sendTouch('down', { x: 201, y: 437 });
+      await m.stopAll();
+      expect(m.takesTouches).toBe(false);
+      await waitFor(() => core.touches.length === 2);
+      expect(core.touches[1]![0]).toBe(2);
+      // The next video takes touches again, over a connection of its own.
+      await m.startVideo((await m.screen())!);
+      await waitFor(() => m.takesTouches);
+    });
+
+    it('unless the iPhone has no service for it', async () => {
+      core.withTouch = false;
+      const m = await open();
+      await m.startVideo((await m.screen())!);
+      await new Promise((r) => setTimeout(r, 900));
+      expect(m.takesTouches).toBe(false);
+    });
   });
 
   it('sends again what got lost', async () => {

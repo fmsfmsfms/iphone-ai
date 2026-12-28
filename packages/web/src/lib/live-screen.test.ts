@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { appStore, reduceBootstrap, registerViewer, resetStoreForTests } from '../state/store';
 import { encodeScreenMessage, makeBootstrap, makeLiveHeader, makeSettings, makeStream } from '../test/fixtures';
 import {
+  TOUCH_REPEAT_MS,
   averageWithin,
   chooseFrameSource,
   frameLatencyMs,
@@ -164,7 +165,11 @@ class FakeSocket implements SocketLike {
   onclose: ((event: CloseEvent) => void) | null = null;
   onerror: ((event: Event) => void) | null = null;
   closed = false;
+  readonly sent: Record<string, unknown>[] = [];
   constructor(readonly url: string) {}
+  send(data: string): void {
+    this.sent.push(JSON.parse(data) as Record<string, unknown>);
+  }
   close(): void {
     this.closed = true;
   }
@@ -215,6 +220,57 @@ describe('LiveScreenClient', () => {
       isPageVisible: () => visible,
       url: () => 'ws://127.0.0.1:47823/ws/screen',
     });
+
+  describe('the finger', () => {
+    let client: LiveScreenClient;
+    afterEach(() => client.stop());
+    function connected() {
+      client = makeClient();
+      client.start();
+      expect(client.startTouch({ x: 1, y: 1 }, 'g', () => undefined)).toBeNull();
+      registerViewer();
+      const socket = sockets.at(-1)!;
+      socket.open();
+      return socket;
+    }
+
+    it('goes out as it moves, and again while it rests', () => {
+      const socket = connected();
+      vi.useFakeTimers();
+      try {
+        const ended = vi.fn();
+        const finger = client.startTouch({ x: 10, y: 20 }, '402x874', ended)!;
+        finger.move({ x: 11, y: 21 });
+        vi.advanceTimersByTime(TOUCH_REPEAT_MS * 2 + 10);
+        finger.up({ x: 12, y: 22 });
+        finger.move({ x: 0, y: 0 });
+        finger.cancel();
+        vi.advanceTimersByTime(TOUCH_REPEAT_MS * 2);
+        const move = { touch: 'move', id: 1, x: 11, y: 21 };
+        expect(socket.sent.filter((m) => 'touch' in m)).toEqual([{ touch: 'down', id: 1, x: 10, y: 20, geometryId: '402x874' }, move, move, move, { touch: 'up', id: 1, x: 12, y: 22 }]);
+        expect(ended).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('ends when it is refused or the connection is gone', () => {
+      const socket = connected();
+      const refusal = { touchRefused: 1, code: 'stop_latched', message: 'Stopped' };
+      const [first, second] = [vi.fn(), vi.fn()];
+      const finger = client.startTouch({ x: 10, y: 20 }, 'g', first)!;
+      socket.deliver(encodeScreenMessage({ ...refusal, touchRefused: 9 }, new Uint8Array(1)));
+      expect(first).not.toHaveBeenCalled();
+      socket.deliver(encodeScreenMessage(refusal, new Uint8Array(1)));
+      expect(first).toHaveBeenCalledWith(refusal);
+      const before = socket.sent.length;
+      finger.up({ x: 1, y: 1 });
+      expect(socket.sent).toHaveLength(before);
+      client.startTouch({ x: 10, y: 20 }, 'g', second);
+      socket.drop();
+      expect(second).toHaveBeenCalledWith(null);
+    });
+  });
 
   it('connects only while a viewer is mounted, visible and live capture is available', () => {
     const client = makeClient();

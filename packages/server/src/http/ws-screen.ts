@@ -8,18 +8,22 @@
 // H.265 pictures (USB only) build on each other: a connection that missed one
 // waits for the next key picture, and they are not capped for remote sessions.
 // The iPhone's sound goes to one connection, so that two windows do not echo.
+// Over USB the user's finger comes in here (LiveTouchMessage), beside the picture
+// it is on; device/live-touch.ts applies the rules for input to every message.
 // Authentication (cookie + Origin + Host) already happened in the security
 // hook; any authenticated session may view. Viewing does not drive capture —
 // the /ws `viewer` messages do (ScreenStream viewer tracking).
 
 import type { FastifyInstance } from 'fastify';
 import type { WebSocket } from 'ws';
-import { WS_SCREEN_PATH, type LiveSoundHeader } from '@iphone-ai/shared';
+import { WS_SCREEN_PATH, type LiveSoundHeader, type LiveTouchRefusal } from '@iphone-ai/shared';
+import { z } from 'zod';
 
 import { newId } from '../core/ids.js';
 import type { LiveFrame, ScreenDemand } from '../device/live-capture.js';
-import { WS_CLOSE_SESSION_ENDED } from './auth.js';
-import type { RouteDeps } from './guards.js';
+import { evaluatePolicy } from '../policy/engine.js';
+import { WS_CLOSE_SESSION_ENDED, type AuthSession } from './auth.js';
+import { actorFor, type RouteDeps } from './guards.js';
 
 /** Skip a frame for a connection whose socket has more than this queued. */
 export const SCREEN_WS_MAX_BUFFERED_BYTES = 1.5 * 1024 * 1024;
@@ -32,6 +36,16 @@ const HEARTBEAT_MS = 30_000;
 /** Sound that waits longer than this (about a second) is too late to play. */
 const SOUND_MAX_BUFFERED_BYTES = 200_000;
 const SOUND_HEADER = Buffer.from(JSON.stringify({ sound: true, rate: 48000, channels: 2 } satisfies LiveSoundHeader));
+
+const MAX_MESSAGE_BYTES = 400;
+
+const at = { id: z.number().int().nonnegative(), x: z.number().finite(), y: z.number().finite() };
+const touchSchema = z.discriminatedUnion('touch', [
+  z.object({ touch: z.literal('down'), ...at, geometryId: z.string().min(1).max(100) }),
+  z.object({ touch: z.literal('move'), ...at }),
+  z.object({ touch: z.literal('up'), ...at }),
+  z.object({ touch: z.literal('cancel'), id: at.id }),
+]);
 
 /** The parts of a WebSocket the relay uses (a fake in unit tests). */
 export interface ScreenSocket {
@@ -197,6 +211,8 @@ interface Connection {
   id: string;
   sessionId: string;
   socket: WebSocket;
+  /** The touch that is going on, by the client's number. */
+  touchId: number | null;
   alive: boolean;
 }
 
@@ -233,24 +249,68 @@ export function registerScreenWebSocket(app: FastifyInstance, deps: RouteDeps): 
     connections.clear();
   });
 
+  const onTouch = (conn: Connection, session: AuthSession, message: z.infer<typeof touchSchema>): void => {
+    if (message.touch !== 'down' && message.id !== conn.touchId) return; // it was refused before
+    try {
+      if (message.touch === 'cancel') {
+        conn.touchId = null;
+        ctx.touch.cancel(conn.id);
+        return;
+      }
+      const point = { x: message.x, y: message.y };
+      if (message.touch === 'up') {
+        conn.touchId = null;
+        ctx.touch.up(conn.id, point);
+        return;
+      }
+      if (!auth.isActive(session.id) || !auth.canControl(session)) throw Object.assign(new Error('This session may only watch.'), { code: 'view_only' });
+      if (message.touch === 'move') {
+        ctx.touch.move(conn.id, point);
+        return;
+      }
+      const { permissions } = ctx.settings.get();
+      const actor = actorFor(session);
+      const remoteControlAllowed = session.kind === 'remote' ? true : undefined;
+      const decision = evaluatePolicy({ actor, action: { kind: 'tap', ...point }, mode: permissions.controlMode, permissions, stopLatched: ctx.device.isStopLatched, remoteControlAllowed });
+      ctx.touch.down(conn.id, point, { actor, geometryId: message.geometryId, decision, remoteControlAllowed });
+      conn.touchId = message.id;
+    } catch (err) {
+      conn.touchId = null;
+      ctx.touch.cancel(conn.id);
+      const code = (err as { code?: unknown }).code;
+      const refusal: LiveTouchRefusal = { touchRefused: message.id, code: typeof code === 'string' ? code : 'tool_failed', message: err instanceof Error ? err.message : String(err) };
+      const header = Buffer.from(JSON.stringify(refusal));
+      const length = Buffer.alloc(4);
+      length.writeUInt32BE(header.length);
+      if (conn.socket.readyState === conn.socket.OPEN) conn.socket.send(Buffer.concat([length, header, Buffer.alloc(1)]), { binary: true }, () => undefined);
+    }
+  };
+
   app.get(WS_SCREEN_PATH, { websocket: true }, (socket, request) => {
     const session = request.authSession;
     if (!session) {
       socket.close(WS_CLOSE_SESSION_ENDED, 'Unauthenticated');
       return;
     }
-    const conn: Connection = { id: newId('wss'), sessionId: session.id, socket, alive: true };
+    const conn: Connection = { id: newId('wss'), sessionId: session.id, socket, touchId: null, alive: true };
     connections.set(conn.id, conn);
     const untrack = auth.trackSocket(session.id, (code, reason) => socket.close(code, reason));
     socket.on('pong', () => {
       conn.alive = true;
     });
-    // {"sound":bool} says whether it can play sound now; {"key":true} asks for a key picture.
+    // {"sound":bool} says whether it can play sound now; {"key":true} asks for a key picture;
+    // {"touch":…} is the user's finger.
     socket.on('message', (data: Buffer, isBinary: boolean) => {
       conn.alive = true;
-      if (isBinary || data.length > 200) return;
+      if (isBinary || data.length > MAX_MESSAGE_BYTES) return;
       try {
-        const { sound, key } = JSON.parse(data.toString('utf8')) as { sound?: unknown; key?: unknown };
+        const message = JSON.parse(data.toString('utf8')) as { sound?: unknown; key?: unknown; touch?: unknown };
+        if (message.touch !== undefined) {
+          const touch = touchSchema.safeParse(message);
+          if (touch.success) onTouch(conn, session, touch.data);
+          return;
+        }
+        const { sound, key } = message;
         if (typeof sound === 'boolean') relay.setSound(conn.id, sound);
         if (key === true) ctx.live.requestKeyPicture();
       } catch {
@@ -261,6 +321,7 @@ export function registerScreenWebSocket(app: FastifyInstance, deps: RouteDeps): 
     socket.on('close', () => {
       const stats = relay.clientStats(conn.id);
       connections.delete(conn.id);
+      ctx.touch.cancel(conn.id);
       untrack();
       remove?.();
       if (stats) log.debug('Live screen viewer disconnected', { connection: conn.id, ...stats });

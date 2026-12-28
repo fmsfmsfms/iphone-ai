@@ -82,6 +82,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   liveScreen.reset();
   resetStoreForTests();
 });
@@ -257,6 +258,69 @@ describe('drag gestures', () => {
       { kind: 'swipe', fromX: 300, fromY: 200, toX: 300, toY: 890, durationMs: 1500 },
       { kind: 'swipe', fromX: 205, fromY: 40, toX: 205, toY: 850, durationMs: 300, settle: true },
     ]);
+  });
+
+  describe('on a picture that takes live touches', () => {
+    function liveTouch() {
+      const log: unknown[] = [];
+      let end: (refusal: { touchRefused: number; code: string; message: string } | null) => void = () => undefined;
+      const start = vi.spyOn(liveScreen, 'startTouch').mockImplementation((point, geometryId, onEnd) => {
+        end = onEnd;
+        log.push(['down', point, geometryId]);
+        return { move: (p) => log.push(['move', p]), up: (p) => log.push(['up', p]), cancel: () => log.push(['cancel']) };
+      });
+      return { log, start, end: (refusal: Parameters<typeof end>[0]) => act(() => end(refusal)) };
+    }
+    const finger = () => document.querySelector('[data-live-finger]');
+
+    it('the pointer is the finger, and nothing is sent twice', async () => {
+      const { fetch } = actionRoute();
+      const { log } = liveTouch();
+      render(<PhoneViewer interactive toolbar />);
+      await deliver(1, { touch: true });
+      const surface = screen.getByRole('application', SURFACE);
+      fireEvent.pointerDown(surface, { pointerId: 1, button: 0, clientX: 100, clientY: 700 });
+      expect(finger()).not.toBeNull();
+      fireEvent.pointerMove(surface, { pointerId: 1, clientX: 100, clientY: 650 });
+      fireEvent.pointerUp(surface, { pointerId: 1, clientX: 100, clientY: 2_000 }); // outside: the edge
+      expect(log).toEqual([['down', { x: 100, y: 700 }, '410x890'], ['move', { x: 100, y: 650 }], ['up', { x: 100, y: 890 }]]);
+      expect(finger()).toBeNull();
+      fireEvent.pointerDown(surface, { pointerId: 2, button: 0, clientX: 100, clientY: 700 });
+      fireEvent.pointerCancel(surface, { pointerId: 2, clientX: 100, clientY: 700 });
+      expect(log.at(-1)).toEqual(['cancel']);
+      expect(calledRoutes(fetch)).toEqual([]);
+    });
+
+    it('a refusal ends it and is shown; leaving the page lifts the finger', async () => {
+      actionRoute();
+      const { log, end } = liveTouch();
+      const view = render(<PhoneViewer interactive toolbar />);
+      await deliver(1, { touch: true });
+      const surface = screen.getByRole('application', SURFACE);
+      fireEvent.pointerDown(surface, { pointerId: 1, button: 0, clientX: 100, clientY: 700 });
+      end({ touchRefused: 1, code: 'busy', message: 'The iPhone is still busy.' });
+      expect(finger()).toBeNull();
+      expect(JSON.stringify(appStore.getState())).toContain('The iPhone is still busy.');
+      fireEvent.pointerUp(surface, { pointerId: 1, clientX: 100, clientY: 700 });
+      expect(log).toHaveLength(1);
+      fireEvent.pointerDown(surface, { pointerId: 2, button: 0, clientX: 100, clientY: 700 });
+      view.unmount();
+      expect(log.at(-1)).toEqual(['cancel']);
+    });
+
+    it('the other touch modes still send whole gestures', async () => {
+      const { bodies } = actionRoute();
+      const { start } = liveTouch();
+      render(<PhoneViewer interactive toolbar />);
+      await deliver(1, { touch: true });
+      fireEvent.click(screen.getByRole('radio', { name: /long press/i }));
+      const surface = screen.getByRole('application', SURFACE);
+      fireEvent.pointerDown(surface, { pointerId: 1, button: 0, clientX: 100, clientY: 700 });
+      fireEvent.pointerUp(surface, { pointerId: 1, clientX: 100, clientY: 700 });
+      await waitFor(() => expect(bodies).toHaveLength(1));
+      expect(start).not.toHaveBeenCalled();
+      localStorage.clear(); // the chosen mode is remembered
+    });
   });
 
   it('a click is still a tap', async () => {

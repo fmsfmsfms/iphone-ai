@@ -33,8 +33,12 @@
 - **Node.js sometimes crashes on the tested PC** (Node 24.15.0, Windows preview build 26300) about
   0.2 s after a process that uses the network has started: 17 of 1152 starts under full load, also
   with a 20-line program without any of our code. iPhone AI restarts the two processes it starts.
-- **A touch is sent when you let go**, not while you move: WebDriverAgent takes only complete
-  gestures. A tap then takes about 0.4 s and a page swipe about 0.7 s, of which about 0.3 s are
+- **Live touch is only tested on the simulated iPhone so far.** The iPhone does not confirm
+  touches, so iPhone AI cannot tell when one had no effect; the activity log shows what was sent.
+  It is one finger (no pinch). If the helper process is ended by force while a finger is down,
+  nobody lifts it; what iOS does then is not known.
+- **Without the smooth video, a touch is sent when you let go**, not while you move (also in Long
+  press and Double tap mode): WebDriverAgent takes only complete gestures. A tap then takes about 0.4 s and a page swipe about 0.7 s, of which about 0.3 s are
   spent inside iOS's own test tools. Up to three touches in a row are kept and sent one by one.
 - **Texts come from the app in front**, so the status bar and system pop-ups may be missing.
 - Many texts in the UI still speak of the Mac, Mirroir and iPhone Mirroring.

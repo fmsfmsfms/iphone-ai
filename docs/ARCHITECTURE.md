@@ -81,7 +81,7 @@ macOS and Windows reach the iPhone in different ways, and neither uses the other
 | | macOS | Windows |
 |---|---|---|
 | iPhone connection | iPhone Mirroring + Mirroir | iPhone over USB through iPhone AI's own bridge (`packages/server/src/bridge`) |
-| Emergency stop during an input | SIGTERM to Mirroir | `notifications/iphone-ai/stop` to the bridge, which exits at once, also while a tool runs. No touch stays held: each gesture is one request that ends with the lift. Its stdin is then closed, and it is killed if still running after 2 s |
+| Emergency stop during an input | SIGTERM to Mirroir | `notifications/iphone-ai/stop` to the bridge, which exits at once, also while a tool runs. A finger held live is lifted first; every other gesture is one request that ends with the lift. The bridge’s stdin is then closed, and it is killed if still running after 2 s |
 | Quit | process group SIGTERM / stdin EOF | stdin EOF; a job object ends everything if the app crashes |
 | Desktop app | `src-tauri` | `src-windows`: Tauri with WebView2; also starts go-ios, and with it WebDriverAgent, when an iPhone is plugged in (`phone.rs`) |
 | Secrets | Keychain | DPAPI-encrypted `secrets.json` |
@@ -114,8 +114,8 @@ backend ──stdout── stream.ts ──same service and cable─┬─ CoreD
   no app, so starting it opens and closes nothing on the phone. `wda.ts` is the HTTP request
   that both use; it never repeats one.
 - `stream.ts` is a process of its own that takes the place of the macOS capture helper and
-  speaks its protocol, so everything behind `LiveCapture` is the same on both. It cannot send
-  input. `coredevice/` is what it needs for Apple's own screen service: the tunnel through the
+  speaks its protocol, so everything behind `LiveCapture` is the same on both. The only input
+  it can send is the user's finger, see below. `coredevice/` is what it needs for Apple's own screen service: the tunnel through the
   cable (`tunnel.ts`), IPv6 TCP and UDP inside it (`net.ts`; no network adapter and no admin
   rights), RemoteXPC (`xpc.ts`, `remote-xpc.ts`), the streams (`display.ts`, `media.ts`), H.265
   packets to pictures (`hevc.ts`) and the AAC-ELD sound decoder (`aac-eld.ts`).
@@ -126,6 +126,17 @@ backend ──stdout── stream.ts ──same service and cable─┬─ CoreD
 - While the iPhone's sound is sent, the iPhone itself is silent. So the stream is asked for only
   once a window can really play it (after the first click in a browser), and goes to one window.
   The iPhone can only end all its streams at once: turning the sound off restarts the video.
+- **Live touch.** While the iPhone's own video runs, the picture's header says `touch`, and a mouse
+  on the phone screen (Tap mode) is a finger: `/ws/screen` carries down, every move and up to
+  `device/live-touch.ts`, which passes them on at once through `stream.ts` to Apple's service
+  `com.apple.coredevice.hid.indigo` (`coredevice/touch.ts`). It skips the queue of finished
+  gestures, but not the rules: `DeviceController.assertTouch` checks them for every report. There
+  is one finger. It is lifted by STOP, before any other input, when its window goes away, when the
+  video ends, and after 1.5 s without a report (a resting finger is reported every 250 ms). A
+  touch that starts within 20 pt of an edge is marked as an edge gesture, which iOS needs for
+  Home and the like. The iPhone never answers, and ignores touches without a running video.
+  Everything else (AI, workflows, buttons, keys, Long press and Double tap mode, JPEG pictures)
+  uses WebDriverAgent as before.
 - The screen size comes from `/wda/screens`; `/wda/screen` takes 1–2 s on a real iPhone. For
   input, a size read in the last 3 s is used again (`RECENT_STATUS_MS`), and the bridge asks
   only whether the iPhone was turned since; if so, it refuses and nothing is sent.
