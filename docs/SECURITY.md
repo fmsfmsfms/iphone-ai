@@ -18,11 +18,10 @@ phone that you did not allow, and so that you can always stop it.
 
 ## Windows: iPhone over USB
 
-- **A real iPhone is view only for now.** The app and the bridge each refuse input when the
-  USB connection is Apple's own service; only the simulated iPhone of the tests accepts it.
-  This is fixed in the code, not a setting.
-- Beyond that, the rules are the same as on the Mac: the bridge reads iPhone AI's permission
-  file when it starts and offers only the input tools listed there. No file means no input.
+- iPhone AI can tap and type on the iPhone over USB. The rules are the same as on the Mac:
+  manual control is off until you turn it on, the AI follows the control mode, and STOP blocks
+  everything until you re-enable it. The bridge reads iPhone AI's permission file when it starts
+  and offers only the input tools listed there. No file means no input.
 - An input request is never repeated, except when WebDriverAgent refused it because it did not
   know the session, in which case nothing had happened. Each gesture is sent complete, ending
   with the finger lifted, and typing goes in pieces of 20 characters, so STOP ends it quickly.

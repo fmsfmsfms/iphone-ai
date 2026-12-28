@@ -108,7 +108,6 @@ export function manualInputAvailability(ctx: ManualInputContext): Availability {
   const { status, settings, session } = ctx;
   if (!status || !settings) return no('input.reason.loading');
   if (session && !session.canControl) return no('input.reason.viewOnly');
-  if (status.server.viewOnly) return no('input.reason.usbViewOnly');
   if (status.stopLatched) return no('input.reason.stopLatched');
   if (!settings.permissions.manualControlEnabled) return no('input.reason.manualOff');
   if (status.server.state !== 'ready') return no('input.reason.mcpNotReady');

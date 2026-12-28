@@ -1,6 +1,6 @@
 // Touches and typing through WebDriverAgent (contracts read from its source,
-// v16.15.3). Only main.ts uses this, and only when input is allowed at all
-// (command.ts: usbInputAllowed) and by the app's permission file.
+// v16.15.3). Only main.ts uses this, and only for the tools that the app's
+// permission file allows.
 //
 // • Every gesture is sent as one complete request that ends with the finger
 //   lifted, so a touch can never stay held, whatever happens to this process.

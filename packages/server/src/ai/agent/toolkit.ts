@@ -249,7 +249,7 @@ export class AgentToolkit {
 
   /** Tool names available for this task (mode + allowed-tools setting). */
   toolNames(): ToolName[] {
-    if (this.task.mode === 'observe' || !this.task.leaseId || !this.deps.device.supports('tap')) return [...OBSERVE_ONLY_TOOLS];
+    if (this.task.mode === 'observe' || !this.task.leaseId) return [...OBSERVE_ONLY_TOOLS];
     const allowed = new Set(this.deps.settings.get().permissions.aiAllowedTools);
     return (Object.keys(SHAPES) as ToolName[]).filter((name) => {
       const mirroirTool = MIRROIR_TOOL[name];

@@ -23,7 +23,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { getDefaultEnvironment, StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { APP_VERSION, type McpServerInfo, type McpServerState, type McpToolInfo } from '@iphone-ai/shared';
 
-import { bridgeCommand, usbInputAllowed } from '../bridge/command.js';
+import { bridgeCommand } from '../bridge/command.js';
 import type { ActivityLog } from '../core/activity-log.js';
 import type { Logger } from '../core/logger.js';
 import type { AppPaths } from '../core/paths.js';
@@ -133,11 +133,6 @@ export class MirroirManager extends EventEmitter {
     this.serverName = this.usesUsbBridge ? 'iPhone USB bridge' : 'Mirroir MCP server';
   }
 
-  /** Windows: the bridge has no input tools for this USB connection, whatever the settings say. */
-  get usbViewOnly(): boolean {
-    return this.usesUsbBridge && !usbInputAllowed(process.env.USBMUXD_SOCKET_ADDRESS);
-  }
-
   /** The binary that will be launched (symlinks resolved, so Mirroir finds its own repo for version info). */
   resolveBinary(): string | null {
     if (this.opts.command) return this.opts.command.command;
@@ -155,7 +150,7 @@ export class MirroirManager extends EventEmitter {
     return {
       state: this.state,
       binaryPath: this.opts.command?.command ?? (this.usesUsbBridge ? (this.resolveBinary() ?? '') : this.opts.settings.get().connection.mirroirBinaryPath),
-      ...(this.usesUsbBridge ? { usb: true, ...(this.usbViewOnly ? { viewOnly: true } : {}) } : {}),
+      ...(this.usesUsbBridge ? { usb: true } : {}),
       pid: this.pid,
       version: this.version,
       protocolVersion: this.protocolVersion,
@@ -315,7 +310,7 @@ export class MirroirManager extends EventEmitter {
       type: 'mcp.started',
       actor: 'system',
       summary: this.usesUsbBridge
-        ? `iPhone USB bridge started (${this.usbViewOnly ? 'view only' : `${this.tools.filter((t) => t.mutating).length} input tools allowed`}, ${this.tools.length} tools).`
+        ? `iPhone USB bridge started (${this.tools.filter((t) => t.mutating).length} input tools allowed, ${this.tools.length} tools).`
         : `Mirroir MCP ${this.version ?? ''} started with ${this.tools.length} tools (${this.tools.filter((t) => t.mutating).length} input tools allowed).`,
       detail: { pid: this.pid, tools: this.tools.map((t) => t.name) },
     });

@@ -1,32 +1,9 @@
 // How to start the USB bridge (Windows only): the bundled file next to
-// server.mjs, or its TypeScript source during development. Also decides whether
-// the bridge may send input at all.
+// server.mjs, or its TypeScript source during development.
 
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-
-import { DEFAULT_USBMUX_PORT, usbmuxPort } from './usb.js';
-
-/**
- * Taps, swipes and typing on a REAL iPhone over USB: off. A first short
- * test worked (docs/TESTING.md); open it only when the owner asks for it. Not a
- * setting on purpose.
- */
-const REAL_IPHONE_INPUT = false;
-
-/**
- * Whether the bridge may send input through this USB service. Apple's own
- * service (a real iPhone) is view only; another address is the simulated iPhone.
- * Checked by the app and again by the bridge process.
- */
-export function usbInputAllowed(address: string | undefined): boolean {
-  try {
-    return REAL_IPHONE_INPUT || usbmuxPort(address) !== DEFAULT_USBMUX_PORT;
-  } catch {
-    return false;
-  }
-}
 
 export interface BridgeCommand {
   command: string;

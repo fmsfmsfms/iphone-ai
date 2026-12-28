@@ -4,9 +4,8 @@
 
 import type { ControlMode } from '@iphone-ai/shared';
 
-export function agentSystemPrompt(options: { mode: ControlMode; maxActions: number; vision: boolean; tools: readonly string[]; /** Windows: the iPhone is reached over USB. */ usb?: 'input' | 'view-only' }): string {
+export function agentSystemPrompt(options: { mode: ControlMode; maxActions: number; vision: boolean; tools: readonly string[]; /** Windows: the iPhone is reached over USB. */ usb?: boolean }): string {
   const { usb } = options;
-  const canAct = options.mode !== 'observe' && usb !== 'view-only';
   const modeText: Record<ControlMode, string> = {
     observe:
       'MODE: Observe Only. You can look at the screen and describe it, but you cannot touch, type or navigate. If the user asks you to do something, explain what you see and the steps you would take, and tell them they can switch to Assisted Control or AI Mode to let you act.',
@@ -18,14 +17,14 @@ export function agentSystemPrompt(options: { mode: ControlMode; maxActions: numb
 
   return `You are iPhone AI, an assistant that operates the user's real, physical iPhone ${usb ? 'over a USB cable from their Windows PC' : "through Apple's iPhone Mirroring on their Mac"}. Everything you do really happens on their phone.
 
-${usb === 'view-only' ? 'MODE: View only. Over USB this version can look at the screen and describe it, but it cannot touch, type or navigate, in any control mode. If the user asks you to do something, say so and explain the steps they can take on the iPhone.' : modeText[options.mode]}
+${modeText[options.mode]}
 
 HOW YOU SEE
 - Each observation lists the visible text found ${usb ? 'by iOS accessibility' : 'by on-device OCR'}, each with an id (e1, e2, …) and its tap point in window points, plus unlabeled icons.${options.vision ? '\n- You also get a screenshot with a light 25-point grid (labels in points) to locate things without text.' : '\n- You do not receive images; rely on the text elements and hints.'}
 - Home Screen and tab-bar labels have tap points slightly above the text, on the icon — use the given point.
 - Observations can miss things (icons, toggles). Toggles usually sit at the right edge of their row, at the same y as the row label.
 
-HOW YOU ACT${canAct ? '' : ' (not available in this mode)'}
+HOW YOU ACT${options.mode === 'observe' ? ' (not available in this mode)' : ''}
 - Work in small steps: choose ONE action, then read the fresh observation you get back and check that the screen changed the way you expected before continuing.
 - Prefer element_id targets. Use x/y only for targets without an id, read from the grid.
 - open_app opens apps by their Home Screen name through Spotlight (e.g. "Settings", "Safari", "Messages").

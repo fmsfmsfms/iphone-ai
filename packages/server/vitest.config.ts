@@ -12,5 +12,8 @@ export default defineConfig({
     testTimeout: 30000,
     hookTimeout: 30000,
     pool: 'forks',
+    // An address where nothing listens, instead of Apple's USB service: no test
+    // may reach an iPhone that happens to be plugged in.
+    env: deviceTests ? {} : { USBMUXD_SOCKET_ADDRESS: '127.0.0.1:1' },
   },
 });

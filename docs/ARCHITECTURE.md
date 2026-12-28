@@ -80,7 +80,7 @@ macOS and Windows reach the iPhone in different ways, and neither uses the other
 
 | | macOS | Windows |
 |---|---|---|
-| iPhone connection | iPhone Mirroring + Mirroir | iPhone over USB through iPhone AI's own bridge (`packages/server/src/bridge`); **view only** with a real iPhone for now |
+| iPhone connection | iPhone Mirroring + Mirroir | iPhone over USB through iPhone AI's own bridge (`packages/server/src/bridge`) |
 | Emergency stop during an input | SIGTERM to Mirroir | `notifications/iphone-ai/stop` to the bridge, which exits at once, also while a tool runs. No touch stays held: each gesture is one request that ends with the lift. Its stdin is then closed, and it is killed if still running after 2 s |
 | Quit | process group SIGTERM / stdin EOF | stdin EOF |
 | Secrets | Keychain | DPAPI-encrypted `secrets.json` |
@@ -103,13 +103,13 @@ backend ──stdio MCP── bridge ──127.0.0.1:27015── Apple's USB ser
   reached over Wi-Fi. With more than one device it could mean, it picks none.
 - `screen-reader.ts` reads the screen from WebDriverAgent. `describe.ts` turns the element
   tree into `describe_screen` text; the contents of password fields are left out.
+  Where a see-through toolbar makes iOS report a whole window as hidden, positions decide.
   It can only send GET requests to four fixed paths.
 - `screen-input.ts` sends touches, keys and the Home command. Its WebDriverAgent session names
   no app, so starting it opens and closes nothing on the phone. `wda.ts` is the HTTP request
   that both use; it never repeats one.
-- **Two locks on input:** `usbInputAllowed` (`command.ts`) is false for Apple's USB service, so
-  for every real iPhone; `DeviceController.perform` checks it before anything is queued and the
-  bridge again when it starts. Then the permission file decides which input tools exist.
+- The permission file decides which input tools exist; the bridge refuses all others. Tests never
+  use Apple's USB service (`vitest.config.ts`), so they cannot touch an iPhone that is plugged in.
 - Page swipes go through the middle 60% of the screen (`touchPageSwipe`): here the finger really
   touches the end points, and near an edge iOS would take it as its own gesture.
 

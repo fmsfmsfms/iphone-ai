@@ -92,8 +92,6 @@ interface TaskRow {
 const WORKFLOW_CONVERSATION_ID = 'conv_workflow_ai_steps';
 const KNOWN_CLAUDE_MODELS = ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-fable-5-1'];
 
-const usbKind = (server: { usb?: boolean; viewOnly?: boolean }) => (server.usb ? (server.viewOnly ? 'view-only' : 'input') : undefined);
-
 export class AgentService implements AgentServiceApi {
   private active: ActiveTask | null = null;
   /** A task is being set up (provider build); the slot is taken before the first await. */
@@ -492,7 +490,7 @@ export class AgentService implements AgentServiceApi {
         { type: 'text', text: `${embedded ? '' : this.conversationContext(conversationId, task.id)}Instruction: ${task.instruction}\n\nCurrent screen:` },
         ...first.content,
       ];
-      const system = agentSystemPrompt({ mode, maxActions: task.maxActions, vision: config.vision, tools: toolkit.toolNames(), usb: usbKind(this.deps.device.getStatus().server) });
+      const system = agentSystemPrompt({ mode, maxActions: task.maxActions, vision: config.vision, tools: toolkit.toolNames(), usb: this.deps.device.getStatus().server.usb });
       outcome = await runAgent({
         provider,
         toolkit,

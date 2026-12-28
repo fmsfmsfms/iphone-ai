@@ -1,7 +1,7 @@
 // Taps, swipes and typing through the Windows USB bridge. MOCK evidence only:
 // everything goes to the simulated iPhone (fake-iphone.mjs), which follows
-// WebDriverAgent's rules but not iOS. No test may call a tool on a bridge that
-// uses Apple's own USB service, because a real iPhone could be plugged in.
+// WebDriverAgent's rules but not iOS. vitest.config.ts keeps every test away from
+// Apple's own USB service, because a real iPhone could be plugged in.
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -13,39 +13,27 @@ import { swipeAction, touchPageSwipe } from '@iphone-ai/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { agentSystemPrompt } from '../../src/ai/agent/prompts.js';
-import { bridgeCommand, usbInputAllowed } from '../../src/bridge/command.js';
+import { bridgeCommand } from '../../src/bridge/command.js';
 import { typeable } from '../../src/bridge/screen-input.js';
 import { STOP_NOTIFICATION } from '../../src/mcp/stop-notification.js';
 import { MUTATING_TOOLS, READONLY_TOOLS } from '../../src/mcp/workspace.js';
 import { waitFor } from '../helpers/context.js';
 import { startFakeIPhone, type FakeIPhone, type FakeInput } from './fake-iphone.mjs';
 
-describe('input is never sent to a real iPhone', () => {
-  it("is off for Apple's USB service, however its address is written", () => {
-    for (const real of [undefined, '', '127.0.0.1:27015', 'tcp://localhost:27015', '127.0.0.1:027015', 'evil.example:1234']) expect(usbInputAllowed(real), String(real)).toBe(false);
-    expect(usbInputAllowed('127.0.0.1:40000')).toBe(true);
-  });
-
-  // Only the tool list is read. Never call a tool here: this bridge would talk to a plugged-in iPhone.
-  it('the bridge offers no input tool there, even when the permission file allows all of them', async () => {
-    await withBridge({ allow: [...MUTATING_TOOLS] }, null, async ({ client }) => {
-      const { tools } = await client.listTools();
-      expect(tools.length).toBeGreaterThan(3);
-      for (const tool of tools) expect(READONLY_TOOLS).toContain(tool.name);
-    });
-  });
+it('the tests cannot reach a real iPhone: the bridge gets another address than Apple\'s USB service', () => {
+  expect(bridgeCommand()!.args.at(-1)).toBe('127.0.0.1:1');
 });
 
 type Call = (name: string, args?: Record<string, unknown>) => Promise<{ error: boolean; text: string }>;
 
-/** A bridge with this permission file. `address` null: Apple's own USB service. */
-async function withBridge(permissions: object, address: string | null, run: (b: { client: Client; transport: StdioClientTransport; call: Call }) => Promise<void>) {
+/** A bridge with this permission file. */
+async function withBridge(permissions: object, address: string, run: (b: { client: Client; transport: StdioClientTransport; call: Call }) => Promise<void>) {
   const cwd = mkdtempSync(path.join(tmpdir(), 'iphone-ai-bridge-'));
   mkdirSync(path.join(cwd, '.mirroir-mcp'));
   writeFileSync(path.join(cwd, '.mirroir-mcp', 'permissions.json'), JSON.stringify(permissions));
   const { command, args } = bridgeCommand()!;
   const own = args.slice(0, args.findIndex((a) => /main\.ts$|iphone-bridge\.mjs$/.test(a)) + 1);
-  const transport = new StdioClientTransport({ command, args: [...own, ...(address ? [address] : [])], cwd, stderr: 'ignore' });
+  const transport = new StdioClientTransport({ command, args: [...own, address], cwd, stderr: 'ignore' });
   const client = new Client({ name: 'test', version: '1' }, { capabilities: {} });
   try {
     await client.connect(transport);
@@ -230,9 +218,8 @@ describe('a page swipe with real touches', () => {
 
 describe('what the AI is told', () => {
   const base = { mode: 'supervised', maxActions: 5, vision: false, tools: ['tap'] } as const;
-  it('names the Mac only on the Mac, and says when it can only look', () => {
+  it('names the Mac only on the Mac', () => {
     expect(agentSystemPrompt(base)).toContain("iPhone Mirroring on their Mac");
-    expect(agentSystemPrompt({ ...base, usb: 'input' })).not.toMatch(/Mac\b|iPhone Mirroring/);
-    expect(agentSystemPrompt({ ...base, usb: 'view-only' })).toMatch(/MODE: View only[^]*HOW YOU ACT \(not available in this mode\)/);
+    expect(agentSystemPrompt({ ...base, usb: true })).not.toMatch(/Mac\b|iPhone Mirroring/);
   });
 });

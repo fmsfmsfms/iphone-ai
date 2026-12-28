@@ -75,6 +75,44 @@ describe('describeSource', () => {
   });
 });
 
+describe('texts under a see-through toolbar (seen in Settings on iOS 27)', () => {
+  type N = { type: string; label?: string; value?: string; isVisible: string; rect: { x: number; y: number; width: number; height: number }; children: N[] };
+  const size = { width: 466, height: 678, orientation: 'portrait' } as const;
+  const el = (type: string, label: string | null, [x, y, width, height]: [number, number, number, number], shown: 0 | 1, children: N[] = [], more = {}): N => ({
+    type, ...(label ? { label } : {}), isVisible: String(shown), rect: { x, y, width, height }, children, ...more,
+  });
+  const FULL: [number, number, number, number] = [0, 0, 466, 678];
+  const row = (label: string, y: number, extra: N[] = []) => el('Cell', null, [20, y, 362, 54], 0, [el('Button', label, [20, y, 362, 54], 0, [el('StaticText', label, [80, y + 15, 100, 24], 0), ...extra])]);
+  const page = (toolbar: [number, number, number, number], front: N[] = [], rest: N[] = []) =>
+    el('Application', 'Settings', FULL, 1, [
+      el('Window', null, FULL, 1, [
+        el('Toolbar', 'Toolbar', toolbar, 1, front),
+        el('CollectionView', null, [0, 60, 466, 618], 0, [
+          row('Scrolled away', 10), row('Wi-Fi', 100, [el('StaticText', 'Not Connected', [224, 115, 116, 24], 0)]), row('Bluetooth', 380), row('Cellular', 560), row('Below', 700),
+          el('Other', 'Vertical scroll bar', [433, 82, 30, 537], 0),
+          el('SecureTextField', null, [20, 200, 362, 40], 0, [], { value: 'hunter2', placeholderValue: 'PIN' }),
+        ]),
+      ]),
+      el('Window', null, FULL, 0, [el('StaticText', 'Another window', [20, 300, 100, 20], 0)]),
+      ...rest,
+    ]);
+  const labels = (root: N) => parseDescribeScreen(describeSource(root, size)).elements.map((e) => e.label);
+
+  it('lists what is on screen by position, but not what is scrolled away or in a hidden window', () => {
+    expect(labels(page(FULL))).toEqual(['Wi-Fi', 'Not Connected', 'PIN', 'Bluetooth', 'Cellular']);
+  });
+
+  it('leaves out what the keyboard or a control covers', () => {
+    const search = el('SearchField', 'Search', [20, 366, 362, 82], 1, [], { value: 'wifi' });
+    const keyboard = el('Window', null, FULL, 1, [el('Keyboard', null, [12, 450, 442, 100], 1)]);
+    expect(labels(page(FULL, [search], [keyboard]))).toEqual(['Wi-Fi', 'Not Connected', 'PIN', 'wifi']);
+  });
+
+  it("trusts iOS where the toolbar is an ordinary bar", () => {
+    expect(labels(page([0, 620, 466, 58]))).toEqual([]);
+  });
+});
+
 describe('the bridge process', () => {
   let phone: FakeIPhone;
   let client: Client;
@@ -82,8 +120,8 @@ describe('the bridge process', () => {
 
   beforeEach(async () => {
     phone = await startFakeIPhone();
-    const { command, args } = bridgeCommand()!;
-    transport = new StdioClientTransport({ command, args: [...args, phone.address], stderr: 'ignore' });
+    const { command, args } = bridgeCommand()!; // its last argument is the address of vitest.config.ts
+    transport = new StdioClientTransport({ command, args: [...args.slice(0, -1), phone.address], stderr: 'ignore' });
     client = new Client({ name: 'test', version: '1' }, { capabilities: {} });
     await client.connect(transport);
   });
@@ -254,20 +292,6 @@ describe.runIf(process.platform === 'win32')('the app on Windows', () => {
     expect(mirroir.info().tools.filter((t) => t.mutating)).toEqual([]);
     await expect(device.perform({ kind: 'tap', x: 5, y: 6 }, user)).rejects.toMatchObject({ code: 'not_authorized' });
     expect(phone.input).toEqual([]);
-  });
-
-  it('VIEW ONLY for a real iPhone: refuses input before it is queued, even with every permission on', async () => {
-    // The running bridge stays on the simulated phone; only the app's own check sees Apple's address.
-    delete process.env.USBMUXD_SOCKET_ADDRESS;
-    expect(mirroir.info().viewOnly).toBe(true);
-    expect(device.supports('tap')).toBe(false);
-    const requests = phone.requests.length;
-    for (const action of [{ kind: 'tap', x: 5, y: 5 }, { kind: 'type_text', text: 'x' }, { kind: 'press_home' }] as const) {
-      await expect(device.perform(action as never, { actor: 'user', decision, geometryId: '402x874' })).rejects.toMatchObject({ code: 'not_authorized', message: expect.stringContaining('view only') });
-    }
-    expect(phone.requests).toHaveLength(requests);
-    process.env.USBMUXD_SOCKET_ADDRESS = phone.address;
-    expect(mirroir.info().viewOnly).toBeUndefined();
   });
 
   it('follows the phone being unplugged and plugged in again', async () => {

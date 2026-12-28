@@ -140,7 +140,6 @@ export const enMessages: Record<string, string> = {
 
   'input.reason.loading': 'Still loading the current state.',
   'input.reason.viewOnly': 'This session is view-only.',
-  'input.reason.usbViewOnly': 'View only: tapping and typing over USB are not turned on for a real iPhone yet.',
   'input.reason.stopLatched': 'The emergency stop is engaged. Re-arm control first.',
   'input.reason.manualOff': 'Turn on manual control to use this.',
   'input.reason.mcpNotReady': 'Mirroir MCP isn’t ready.',
@@ -613,7 +612,6 @@ export const arMessages: Record<string, string> = {
 
   'input.reason.loading': 'لا يزال تحميل الحالة الحالية جاريًا.',
   'input.reason.viewOnly': 'هذه الجلسة للعرض فقط.',
-  'input.reason.usbViewOnly': 'للعرض فقط: لم يُفعَّل اللمس والكتابة عبر USB على iPhone حقيقي بعد.',
   'input.reason.stopLatched': 'الإيقاف الطارئ مفعّل. أعد تفعيل التحكم أولًا.',
   'input.reason.manualOff': 'فعّل التحكم اليدوي لاستخدام هذا.',
   'input.reason.mcpNotReady': 'خادم Mirroir MCP غير جاهز.',

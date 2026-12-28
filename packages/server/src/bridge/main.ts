@@ -4,10 +4,9 @@
 // Mirroir stands on the Mac: same tool names, same text formats, spoken over
 // stdio with MirroirManager. macOS never runs it.
 //
-// Input tools exist only when both agree: usbInputAllowed (command.ts: never for
-// a real iPhone yet) and the app's permission file in the working directory,
-// read once at startup like Mirroir does. No file, or one that cannot be read,
-// means no input. A tool that is not offered is refused when called.
+// Input tools exist only as far as the app's permission file in the working
+// directory allows them, read once at startup like Mirroir does. No file, or one
+// that cannot be read, means no input. A tool that is not offered is refused when called.
 //
 // It exits when its stdin closes and, at once, on STOP_NOTIFICATION; a gesture
 // already on the phone ends by itself (screen-input.ts). Screen contents and
@@ -24,7 +23,6 @@ import { APP_VERSION, MIRROIR_FLICK_SPEED_PT_PER_S } from '@iphone-ai/shared';
 
 import { STOP_NOTIFICATION } from '../mcp/stop-notification.js';
 import { checkLaunchName } from '../policy/engine.js';
-import { usbInputAllowed } from './command.js';
 import { describeSource } from './describe.js';
 import { InputError, ScreenInput, typeable, type Point, type TouchStep } from './screen-input.js';
 import { ScreenReader, type ScreenSize } from './screen-reader.js';
@@ -71,8 +69,7 @@ interface Phone extends IPhoneInfo {
 const usb = new UsbMux(usbmuxPort(process.argv[2]));
 const reader = new ScreenReader(usb);
 const input = new ScreenInput(usb);
-/** Null: view only, whatever the permission file says. */
-const permissions = usbInputAllowed(process.argv[2]) ? readPermissions() : null;
+const permissions = readPermissions();
 /** Model and version per plugged-in device (the id changes on every reconnect). Null: not an iPhone. */
 const known = new Map<number, IPhoneInfo | null>();
 
@@ -164,7 +161,7 @@ const READ_TOOLS: Record<string, Tool> = {
     run: async () => {
       try {
         const { phone, size } = await connected();
-        return ok(`Connected — mirroring active (window: ${size.width}x${size.height}, pos=(0,0), ${size.orientation}) — ${describePhone(phone)}, USB${permissions ? '' : ', view only'}`);
+        return ok(`Connected — mirroring active (window: ${size.width}x${size.height}, pos=(0,0), ${size.orientation}) — ${describePhone(phone)}, USB`);
       } catch (err) {
         const reason = explain(err);
         return ok(`${reason.state} — ${reason.message}`);
@@ -368,7 +365,7 @@ const INPUT_TOOLS: Record<string, Tool> = {
     const name = typeof args.name === 'string' ? args.name.trim() : '';
     // A line break or tab in the name would press a key before the name is complete.
     if (!name || typeable(name).some((c) => /\s/.test(c) && c !== ' ')) throw new InputError('That is not an app name. Nothing was sent.');
-    if (checkLaunchName(name, permissions?.blockedApps ?? [])?.kind === 'blocked') throw new InputError('This app is blocked in the settings. Nothing was sent.');
+    if (checkLaunchName(name, permissions.blockedApps)?.kind === 'blocked') throw new InputError('This app is blocked in the settings. Nothing was sent.');
     await openSpotlight(phone, size, deadline);
     await input.type(phone.device, name, deadline);
     await wait(1000);
@@ -379,7 +376,7 @@ const INPUT_TOOLS: Record<string, Tool> = {
 
 const TOOLS: Record<string, Tool> = {
   ...READ_TOOLS,
-  ...Object.fromEntries(Object.entries(INPUT_TOOLS).filter(([name]) => permissions?.allow.includes(name))),
+  ...Object.fromEntries(Object.entries(INPUT_TOOLS).filter(([name]) => permissions.allow.includes(name))),
 };
 
 const server = new Server({ name: 'iphone-ai-usb-bridge', version: APP_VERSION }, { capabilities: { tools: {} } });
@@ -395,7 +392,6 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
 server.setRequestHandler(CallToolRequestSchema, async (request): Promise<{ content: Content[]; isError: boolean }> => {
   const { name } = request.params;
   if (!Object.hasOwn(TOOLS, name)) {
-    if (!permissions) return fail(`"${name}" is not available: the USB connection to a real iPhone is view only for now, so nothing was sent to the iPhone.`);
     return fail(
       Object.hasOwn(INPUT_TOOLS, name)
         ? `"${name}" is not allowed by the current control settings. Nothing was sent to the iPhone.`

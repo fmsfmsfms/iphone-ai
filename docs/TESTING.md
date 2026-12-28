@@ -22,18 +22,17 @@ Last full run: 2026-10-15, v0.8.0, with the official Node 22 toolchain (`source 
 
 ### Windows
 
-Run 2026-12-28, v0.12.0, on Windows 11 with Node 24.15.0 (not the bundled Node 22, which
+Run 2026-12-28, v0.13.0, on Windows 11 with Node 24.15.0 (not the bundled Node 22, which
 `package:mac` only fetches for macOS). MOCK only: these suites use a simulated iPhone
 (`test/bridge/fake-iphone.mjs`); the real one is under "Real device". The macOS suites above were
 not re-run for this version.
 
 | Suite | Result |
 |---|---|
-| Backend unit + integration (MOCK), incl. the USB bridge | 641 passed, 9 skipped |
+| Backend unit + integration (MOCK), incl. the USB bridge | 642 passed, 9 skipped |
 | UI unit (jsdom) | 342 passed |
 | Browser E2E (installed Chrome, `E2E_BROWSER_CHANNEL=chrome`) | 25 passed, in four parallel groups; one group's cleanup hit a locked temp folder, and passed when run again |
-| Built backend + bridge, input on the simulated iPhone | with manual control off, a tap is refused and nothing arrives; with it on, tap and typing arrive; STOP after 1.3 s let 80 of 300 characters through, and input stayed refused |
-| Built backend + bridge, real iPhone plugged in (status only) | connected, view only, no input tools |
+| Built backend + bridge, input on the simulated iPhone (v0.12.0) | with manual control off, a tap is refused and nothing arrives; with it on, tap and typing arrive; STOP after 1.3 s let 80 of 300 characters through, and input stayed refused |
 | Built backend + bridge on a PC without Apple's USB driver (v0.11.0) | reports the missing driver and how to install it |
 | `pnpm dev` (v0.10.0) | starts, reloads on a source change, and Ctrl-C stops it; the mock received the stop both times |
 | Tauri shell (Rust) | does not compile on Windows yet |
@@ -66,6 +65,17 @@ Origin, remote sessions, rate limiting), workflows, and the AI task loop end-to-
 
 ## Real device
 
+**v0.13.0 on Windows over USB, 2026-12-28.** Same iPhone and WebDriverAgent as below, portrait,
+with the owner's approval.
+
+| Step | Result |
+|---|---|
+| `launch_app` "Settings" as one command | opened, 6.3 s |
+| `describe_screen` in Settings (was only "Toolbar") | 17 texts in 2.4 s; the texts looked for are at the right places in the picture |
+| `describe_screen` in Settings search with the keyboard open | the rows above the keyboard are listed; one row below the keyboard's frame was listed too, corrected afterwards and tested on the simulated screen only |
+| STOP 3 s into typing 300 characters | took 49 ms; 60 characters arrived and none after that; a tap was refused until STOP was re-enabled |
+| Home pressed in the app's own page (Live Control) | carried out |
+
 **v0.12.0 on Windows over USB, first input, 2026-12-28.** Same iPhone and WebDriverAgent as
 below, portrait, with the iPhone owner's approval. A test build with the input lock
 (`REAL_IPHONE_INPUT`) opened was used; the committed version keeps it closed. Every step went
@@ -84,8 +94,7 @@ through the app's own manual control and was checked on a picture or by the text
 | `describe_screen` in Settings | **wrong:** only "Toolbar"; iOS reports everything in that window as not visible although it is on screen |
 
 Times include the status check before each action. Not tried on a real iPhone: double tap, long
-press, drag, back, App Switcher, `launch_app` as one command, modifier keys, STOP during an
-input, typing Arabic, and landscape.
+press, drag, back, App Switcher, modifier keys, typing Arabic, and landscape.
 
 **v0.11.2 on Windows over USB, view only, 2026-12-28.** iPhone19,4, iOS 27.3.1, portrait;
 WebDriverAgent 16.15.3 installed with Xcode 27.3, started with go-ios 1.3.2 and

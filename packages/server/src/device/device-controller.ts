@@ -15,8 +15,7 @@
 //   aborted, and an in-flight input call is ended by SIGTERM-ing Mirroir (its
 //   signal handler lifts held touches/keys). Nothing runs until re-armed.
 // • Windows: the same rules apply to the USB bridge, which has no signals; STOP
-//   ends its process (mirroir-manager.ts terminate). While the connection is
-//   view only, every action is refused before it is queued.
+//   ends its process (mirroir-manager.ts terminate).
 // • Coordinate actions re-read the live window geometry immediately before
 //   executing and are refused if it no longer matches the frame the
 //   coordinates were computed from.
@@ -145,7 +144,6 @@ export interface ActionContext {
 const TASK_CANCELLED_MESSAGE = 'The task was cancelled before this action ran.';
 const LEASE_PAUSED_MESSAGE = 'The task was paused before this action ran; it was not executed.';
 
-const USB_VIEW_ONLY_MESSAGE = 'The USB connection to a real iPhone is view only: iPhone AI cannot tap or type on this iPhone yet.';
 
 /** Tools of Mirroir that the USB bridge does not have. */
 const USB_MISSING_TOOLS = new Set(['scroll_to', 'open_url']);
@@ -363,7 +361,7 @@ export class DeviceController extends EventEmitter {
       type: `mirroring.${to}`,
       actor: 'system',
       severity: to === 'connected' ? 'info' : 'warning',
-      summary: usb ? (to === 'connected' ? `The iPhone is connected by USB${this.mirroir.usbViewOnly ? ' (view only)' : ''}.` : `The iPhone screen is not available: ${this.mirroring.rawStatus || to}`) : summaries[to],
+      summary: usb ? (to === 'connected' ? 'The iPhone is connected by USB.' : `The iPhone screen is not available: ${this.mirroring.rawStatus || to}`) : summaries[to],
     });
     if (to === 'connected' && this.permissions.screenRecording !== 'granted') {
       void this.refreshPermissions().catch(() => undefined);
@@ -602,17 +600,15 @@ export class DeviceController extends EventEmitter {
 
   // ───────────────────────────── actions ─────────────────────────────
 
-  /** Whether an input tool exists on this connection (USB has no scroll_to, and none at all while it is view only). */
+  /** Whether an input tool exists on this connection (USB has no scroll_to and open_url). */
   supports(tool: string): boolean {
-    if (!this.mirroir.usesUsbBridge) return true;
-    return !this.mirroir.usbViewOnly && !USB_MISSING_TOOLS.has(tool);
+    return !(this.mirroir.usesUsbBridge && USB_MISSING_TOOLS.has(tool));
   }
 
   async perform(action: DeviceAction, ctx: ActionContext): Promise<ActionResult> {
     const usb = this.mirroir.usesUsbBridge;
     const tool = ACTION_TOOL[action.kind];
     // The bridge does not have these tools either; this refuses before anything is queued.
-    if (this.mirroir.usbViewOnly) throw new DeviceError(USB_VIEW_ONLY_MESSAGE, 'not_authorized', 403);
     if (!this.supports(tool)) throw new DeviceError(`"${describeAction(action)}" is not available over USB yet.`, 'not_authorized', 403);
     this.assertAuthorized(action, ctx);
     const label = `${ctx.actor}:${tool}`;
