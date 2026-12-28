@@ -1,6 +1,6 @@
 [package]
 name = "iphone-ai"
-version = "0.11.1"
+version = "0.11.2"
 description = "iPhone AI desktop shell: starts the bundled Node.js backend and hosts its UI."
 edition = "2021"
 license = "MIT"

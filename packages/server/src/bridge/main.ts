@@ -24,8 +24,15 @@ import { UsbError, UsbMux, usbmuxPort, type IPhoneInfo, type UsbDevice } from '.
 
 /** `status` runs every 2 s and the app gives it 10 s; it must fail before that. */
 const STATUS_TIMEOUT_MS = 7000;
-/** The app allows 20 s and more for these. */
+/** The app allows 20 s and more for a screenshot. */
 const READ_TIMEOUT_MS = 15000;
+/**
+ * describe_screen as a whole; the app allows 30 s. iOS decides for every element
+ * whether it is visible, about 8 ms each: 8.5 s for the ~1000 elements of a real
+ * Home Screen. Leaving that out takes 1 s, but then texts of hidden windows are
+ * listed as if they were on screen.
+ */
+const DESCRIBE_TIMEOUT_MS = 27000;
 const DEFAULT_SETTLE_MS = 1000;
 const MAX_SETTLE_MS = 5000;
 
@@ -195,9 +202,11 @@ const TOOLS: Record<string, { description: string; properties?: Record<string, u
     description: 'The texts on the iPhone screen with their positions in points, and a screenshot.',
     properties: { omit_screenshot: { type: 'boolean', description: 'Leave out the screenshot (default: false).' } },
     run: async (args) => {
+      const deadline = Date.now() + DESCRIBE_TIMEOUT_MS;
+      const left = () => Math.max(1000, deadline - Date.now());
       const { phone, size } = await connected();
-      const content: Content[] = [{ type: 'text', text: describeSource(await reader.source(phone.device, READ_TIMEOUT_MS), size) }];
-      if (args.omit_screenshot !== true) content.push(imageBlock(await reader.screenshot(phone.device, READ_TIMEOUT_MS)));
+      const content: Content[] = [{ type: 'text', text: describeSource(await reader.source(phone.device, left()), size) }];
+      if (args.omit_screenshot !== true) content.push(imageBlock(await reader.screenshot(phone.device, left())));
       return { content, isError: false };
     },
   },

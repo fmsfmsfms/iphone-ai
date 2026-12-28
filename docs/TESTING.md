@@ -6,7 +6,7 @@ Three kinds of evidence are kept strictly apart:
 |---|---|
 | **MOCK** | Against `packages/server/test/mock-mirroir/server.mjs`, a stand-in that reproduces mirroir-mcp 0.40.1's tool catalogue, permission rules and output formats with a simulated phone. No iPhone involved. |
 | **REAL-MIRROIR** | Against the installed Mirroir binary (`/opt/homebrew/bin/mirroir` → `~/mirroir-mcp/.build/release/mirroir-mcp`), read-only, without input to a phone. |
-| **REAL-DEVICE** | Against the physical iPhone through iPhone Mirroring. |
+| **REAL-DEVICE** | Against the physical iPhone, through iPhone Mirroring (macOS) or USB (Windows). |
 
 ## Automated suites
 
@@ -22,16 +22,16 @@ Last full run: 2026-10-15, v0.8.0, with the official Node 22 toolchain (`source 
 
 ### Windows
 
-Run 2026-12-28, v0.11.0, on Windows 11 with Node 24.15.0 (not the bundled Node 22, which
-`package:mac` only fetches for macOS). MOCK only: the USB bridge was tested against
-a simulated iPhone (`test/bridge/fake-iphone.mjs`), never a real one, and the macOS suites above
-were not re-run for this version.
+Run 2026-12-28, v0.11.2, on Windows 11 with Node 24.15.0 (not the bundled Node 22, which
+`package:mac` only fetches for macOS). MOCK only: these suites use a simulated iPhone
+(`test/bridge/fake-iphone.mjs`); the real one is under "Real device". The macOS suites above were
+not re-run for this version.
 
 | Suite | Result |
 |---|---|
-| Backend unit + integration (MOCK), incl. the USB bridge | 625 passed, 8 skipped |
+| Backend unit + integration (MOCK), incl. the USB bridge | 625 passed, 9 skipped |
 | UI unit (jsdom) | 342 passed |
-| Browser E2E (installed Chrome, `E2E_BROWSER_CHANNEL=chrome`) | 25 passed |
+| Browser E2E (installed Chrome, `E2E_BROWSER_CHANNEL=chrome`) | 25 passed, in four parallel groups; one group's cleanup hit a locked temp folder, and passed when run again |
 | Built backend + bridge on a PC without Apple's USB driver | reports the missing driver and how to install it |
 | `pnpm dev` | starts, reloads on a source change, and Ctrl-C stops it; the mock received the stop both times |
 | Tauri shell (Rust) | does not compile on Windows yet |
@@ -63,6 +63,22 @@ Origin, remote sessions, rate limiting), workflows, and the AI task loop end-to-
   development shell), iPhone Mirroring observed "Paused" (355×782 pt) then "Not running".
 
 ## Real device
+
+**v0.11.2 on Windows over USB, view only, 2026-12-28.** iPhone19,4, iOS 27.3.1, portrait;
+WebDriverAgent 16.15.3 installed with Xcode 27.3, started with go-ios 1.3.2 and
+`USE_IP=127.0.0.1`. No input was sent to the iPhone.
+
+| Check | Result |
+|---|---|
+| Reachable over the cable while listening on `127.0.0.1` only | yes |
+| `status` | 466×678 pt, about 0.4 s |
+| Screenshot | 1398×2034 px, upright; 0.13–0.46 s in the bridge, 0.23 s in the app |
+| `describe_screen` on a Home Screen (~1000 elements) | 27 texts, 10.9 s |
+| `describe_screen` on another screen (a chat app was in the picture just before) | v0.11.0 gave up after 15 s; the limit is now 27 s, not retried on that screen |
+| Texts against the picture of the same moment (Windows OCR) | 38 of 52 recognised words are in the texts, all at the same height |
+| App status while the texts are read | stays connected (14 of 14 samples) |
+| `tap` sent to the bridge | refused, nothing sent |
+| WebDriverAgent ended | status says it is not running |
 
 **v0.1.0, run by the user in the installed app (Supervised mode), 2026-10-14.** Read
 afterwards from the app's activity log:

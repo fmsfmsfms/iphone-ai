@@ -3,9 +3,12 @@
 ## Windows (in progress)
 
 - **View only.** No taps, swipes or typing, in any control mode.
-- **Not yet verified with a real iPhone.** The bridge is tested against a simulated one.
-  Open questions for the first real run: speed of screenshots, whether landscape pictures
-  arrive upright, and whether WebDriverAgent is reachable with `USE_IP=127.0.0.1`.
+- **Verified on one real iPhone only** (iPhone19,4, iOS 27.3.1, portrait; see TESTING). Not yet
+  checked: landscape, the other display of a folding iPhone, and a locked iPhone.
+- **Reading the texts is slow: about 11 s on a Home Screen.** iOS works out for every element
+  whether it is visible. Calls run one at a time, so the picture stands still meanwhile. An
+  app with more elements takes longer; after 27 s the reading is given up.
+  Skipping that check takes about 1 s but lists hidden texts as if they were on screen.
 - **WebDriverAgent has to be installed, signed and started by hand** (SETUP §9).
 - **The live view polls screenshots**; there is no video stream yet.
 - **Texts come from the app in front**, so the status bar and system pop-ups may be missing.

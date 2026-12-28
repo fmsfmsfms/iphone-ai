@@ -136,8 +136,8 @@ The backend, the web UI, `pnpm dev` and all automated tests run on Windows. iPho
 is the Windows desktop app. The macOS version is not affected; it keeps using iPhone Mirroring
 and Mirroir, never USB.
 
-**Connecting an iPhone by USB** (written from the tools' documentation; not yet tried with a
-real iPhone):
+**Connecting an iPhone by USB** (done once on 2026-12-28 with an iPhone on iOS 27.3.1; see
+TESTING):
 
 1. Install **Apple Devices** from the Microsoft Store and open it once: it contains Apple's USB
    driver and service. Plug the iPhone in, unlock it and tap *Trust*. iPhone AI now shows the
@@ -145,7 +145,9 @@ real iPhone):
 2. Turn on *Developer Mode* on the iPhone (Settings → Privacy & Security).
 3. Install [WebDriverAgent](https://github.com/appium/WebDriverAgent) on the iPhone. It is the
    open-source app that reads the screen, and must be signed with your own Apple developer
-   certificate.
+   certificate. The tested way is Xcode on a Mac: set your team and a bundle id of your own on
+   the `WebDriverAgentRunner` target, run Product → Test once, and stop it when the log shows
+   `ServerURLHere`. Then move the iPhone to the PC **without restarting it**.
 4. Start it with [go-ios](https://github.com/danielpaulus/go-ios), keeping both commands
    running (the tunnel is for iOS 17 and later). Use the bundle id you signed it with:
 
@@ -154,15 +156,21 @@ real iPhone):
    ```
 
    ```powershell
-   ios image auto
-   ```
-
-   ```powershell
    ios runwda --bundleid=<your id>.xctrunner --testrunnerbundleid=<your id>.xctrunner --xctestconfig=WebDriverAgentRunner.xctest --env USE_IP=127.0.0.1
    ```
 
    Keep `USE_IP=127.0.0.1`: WebDriverAgent has no password, and without it other devices on
-   the same Wi-Fi may be able to control the iPhone while it runs.
+   the same Wi-Fi may be able to control the iPhone while it runs. The setting is not saved on
+   the iPhone, so it is needed at every start.
+5. When you are done, press Ctrl+C in both windows. iPhone AI then says that WebDriverAgent is
+   not running.
+
+- If `runwda` fails after the iPhone was restarted, Apple's developer files have to be loaded
+  again: start the test from Xcode once more, or try `ios image auto` (not tried here; go-ios
+  1.3.2 has an open problem with it on newer iPhones, danielpaulus/go-ios issue 881).
+- Do not use go-ios's `--log-output` for long: the log grew by about 8 MB a minute and may
+  contain texts from the screen. go-ios also writes `selfIdentity.plist` to the folder it is
+  started in; keep that file private.
 
 To try the UI on Windows with the simulated phone from the tests (PowerShell):
 
