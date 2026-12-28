@@ -136,6 +136,7 @@ async function main(): Promise<void> {
     log,
     helper: captureHelper.helper,
     unavailableReason: captureHelper.reason,
+    media: usbStream !== null,
   });
   const stream = new ScreenStream(device, settings, hub, log, live);
   const approvals = new ApprovalBroker(db, hub, activity);

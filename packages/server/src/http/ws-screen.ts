@@ -5,16 +5,19 @@
 // latest frame is sent on connect. Viewers that cannot keep up are skipped
 // (never queued): a frame is dropped for a connection whose socket still has
 // more than 1.5 MB buffered. Remote sessions are capped at 10 fps.
+// H.265 pictures (USB only) build on each other: a connection that missed one
+// waits for the next key picture, and they are not capped for remote sessions.
+// The iPhone's sound goes to one connection, so that two windows do not echo.
 // Authentication (cookie + Origin + Host) already happened in the security
 // hook; any authenticated session may view. Viewing does not drive capture —
 // the /ws `viewer` messages do (ScreenStream viewer tracking).
 
 import type { FastifyInstance } from 'fastify';
 import type { WebSocket } from 'ws';
-import { WS_SCREEN_PATH } from '@iphone-ai/shared';
+import { WS_SCREEN_PATH, type LiveSoundHeader } from '@iphone-ai/shared';
 
 import { newId } from '../core/ids.js';
-import type { LiveFrame } from '../device/live-capture.js';
+import type { LiveFrame, ScreenDemand } from '../device/live-capture.js';
 import { WS_CLOSE_SESSION_ENDED } from './auth.js';
 import type { RouteDeps } from './guards.js';
 
@@ -26,6 +29,9 @@ const REMOTE_MIN_INTERVAL_MS = 1000 / REMOTE_SCREEN_MAX_FPS;
 /** Frames arrive on the capture clock; allow this much early arrival without exceeding the cap on average. */
 const RATE_TOLERANCE_MS = 10;
 const HEARTBEAT_MS = 30_000;
+/** Sound that waits longer than this (about a second) is too late to play. */
+const SOUND_MAX_BUFFERED_BYTES = 200_000;
+const SOUND_HEADER = Buffer.from(JSON.stringify({ sound: true, rate: 48000, channels: 2 } satisfies LiveSoundHeader));
 
 /** The parts of a WebSocket the relay uses (a fake in unit tests). */
 export interface ScreenSocket {
@@ -41,6 +47,10 @@ export interface LiveFrameFeed {
   latest(): LiveFrame | null;
   on(event: 'frame', listener: (frame: LiveFrame) => void): unknown;
   off(event: 'frame', listener: (frame: LiveFrame) => void): unknown;
+  on(event: 'sound', listener: (samples: Buffer) => void): unknown;
+  off(event: 'sound', listener: (samples: Buffer) => void): unknown;
+  setDemand?(demand: ScreenDemand): void;
+  requestKeyPicture?(): void;
 }
 
 export interface ScreenClientStats {
@@ -57,14 +67,20 @@ interface ScreenClient extends ScreenClientStats {
   nextAllowedAt: number;
   /** Last frame sent (never send the same or an older frame twice). */
   lastSeq: number;
+  /** It can show H.265, and whether it must wait for a key picture. */
+  video: boolean;
+  needsKey: boolean;
+  /** It is ready to play the iPhone's sound. */
+  sound: boolean;
 }
 
-export type DeliveryOutcome = 'sent' | 'backpressure' | 'rate' | 'closed' | 'stale';
+export type DeliveryOutcome = 'sent' | 'backpressure' | 'rate' | 'closed' | 'stale' | 'needs-key';
 
 /** Fans live frames out to /ws/screen connections with per-connection backpressure. */
 export class ScreenRelay {
   private readonly clients = new Map<string, ScreenClient>();
   private readonly onFrame = (frame: LiveFrame) => this.broadcast(frame);
+  private readonly onSound = (samples: Buffer) => this.play(samples);
   private closed = false;
 
   constructor(
@@ -72,6 +88,7 @@ export class ScreenRelay {
     private readonly now: () => number = Date.now,
   ) {
     feed.on('frame', this.onFrame);
+    feed.on('sound', this.onSound);
   }
 
   get size(): number {
@@ -79,13 +96,16 @@ export class ScreenRelay {
   }
 
   /** Adds a connection and sends it the latest frame right away. Returns the remover. */
-  add(id: string, socket: ScreenSocket, options: { remote: boolean }): () => void {
+  add(id: string, socket: ScreenSocket, options: { remote: boolean; video?: boolean }): () => void {
     const client: ScreenClient = {
       id,
       socket,
       remote: options.remote,
       nextAllowedAt: 0,
       lastSeq: 0,
+      video: options.video ?? false,
+      needsKey: true,
+      sound: false,
       sent: 0,
       skippedBackpressure: 0,
       skippedRate: 0,
@@ -93,9 +113,34 @@ export class ScreenRelay {
     this.clients.set(id, client);
     const latest = this.feed.latest();
     if (latest) this.deliver(client, latest, this.now());
+    this.updateDemand();
     return () => {
       this.clients.delete(id);
+      this.updateDemand();
     };
+  }
+
+  setSound(id: string, sound: boolean): void {
+    const client = this.clients.get(id);
+    if (!client || client.sound === sound) return;
+    client.sound = sound;
+    this.updateDemand();
+  }
+
+  private updateDemand(): void {
+    if (this.closed) return;
+    const clients = [...this.clients.values()];
+    this.feed.setDemand?.({ video: clients.length > 0 && clients.every((c) => c.video), sound: clients.some((c) => c.sound) });
+  }
+
+  /** The newest window on this computer that can play it, else the newest remote one. */
+  private play(samples: Buffer): void {
+    const ready = [...this.clients.values()].filter((c) => c.sound && c.socket.readyState === c.socket.OPEN);
+    const client = ready.findLast((c) => !c.remote) ?? ready.at(-1);
+    if (!client || client.socket.bufferedAmount > SOUND_MAX_BUFFERED_BYTES) return;
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(SOUND_HEADER.length);
+    client.socket.send(Buffer.concat([length, SOUND_HEADER, samples]), { binary: true }, () => undefined);
   }
 
   clientStats(id: string): ScreenClientStats | null {
@@ -113,11 +158,18 @@ export class ScreenRelay {
     const socket = client.socket;
     if (socket.readyState !== socket.OPEN) return 'closed';
     if (frame.meta.seq <= client.lastSeq) return 'stale';
+    const video = frame.meta.mimeType === 'video/hevc';
+    if (video && (!client.video || (client.needsKey && !frame.meta.key))) {
+      if (client.video) this.feed.requestKeyPicture?.();
+      return 'needs-key';
+    }
     if (socket.bufferedAmount > SCREEN_WS_MAX_BUFFERED_BYTES) {
       client.skippedBackpressure += 1;
+      client.needsKey = true;
       return 'backpressure';
     }
-    if (client.remote) {
+    client.needsKey = !video;
+    if (client.remote && !video) {
       if (now < client.nextAllowedAt - RATE_TOLERANCE_MS) {
         client.skippedRate += 1;
         return 'rate';
@@ -135,6 +187,7 @@ export class ScreenRelay {
   close(): void {
     this.closed = true;
     this.feed.off('frame', this.onFrame);
+    this.feed.off('sound', this.onSound);
     for (const client of this.clients.values()) client.socket.terminate();
     this.clients.clear();
   }
@@ -192,9 +245,17 @@ export function registerScreenWebSocket(app: FastifyInstance, deps: RouteDeps): 
     socket.on('pong', () => {
       conn.alive = true;
     });
-    // Nothing is expected from clients; any message just proves liveness.
-    socket.on('message', () => {
+    // {"sound":bool} says whether it can play sound now; {"key":true} asks for a key picture.
+    socket.on('message', (data: Buffer, isBinary: boolean) => {
       conn.alive = true;
+      if (isBinary || data.length > 200) return;
+      try {
+        const { sound, key } = JSON.parse(data.toString('utf8')) as { sound?: unknown; key?: unknown };
+        if (typeof sound === 'boolean') relay.setSound(conn.id, sound);
+        if (key === true) ctx.live.requestKeyPicture();
+      } catch {
+        // not for us
+      }
     });
     let remove: (() => void) | null = null;
     socket.on('close', () => {
@@ -207,6 +268,6 @@ export function registerScreenWebSocket(app: FastifyInstance, deps: RouteDeps): 
     socket.on('error', (err) => {
       log.debug('Live screen WebSocket error', { connection: conn.id, error: err.message });
     });
-    remove = relay.add(conn.id, socket, { remote: session.kind === 'remote' });
+    remove = relay.add(conn.id, socket, { remote: session.kind === 'remote', video: (request.query as { video?: unknown }).video === '1' });
   });
 }

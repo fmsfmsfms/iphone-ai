@@ -293,6 +293,7 @@ export function createDefaultSettings(): AppSettings {
         pauseWhenHidden: true,
         liveCapture: true,
         liveFps: DEFAULT_LIVE_FPS,
+        liveSound: true,
       },
     },
     ai: {

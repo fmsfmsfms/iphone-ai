@@ -22,15 +22,15 @@ Last full run: 2026-10-15, v0.8.0, with the official Node 22 toolchain (`source 
 
 ### Windows
 
-Run 2026-12-28, v0.14.1, on Windows 11 with Node 24.15.0 (not the bundled Node 22, which
+Run 2026-12-28, v0.15.0, on Windows 11 with Node 24.15.0 (not the bundled Node 22, which
 `package:mac` only fetches for macOS). MOCK only: these suites use a simulated iPhone
 (`test/bridge/fake-iphone.mjs`); the real one is under "Real device". The macOS suites above were
 not re-run for this version.
 
 | Suite | Result |
 |---|---|
-| Backend unit + integration (MOCK), incl. the USB bridge | 652 passed, 9 skipped |
-| UI unit (jsdom) | 343 passed |
+| Backend unit + integration (MOCK), incl. the USB bridge | 677 passed, 9 skipped |
+| UI unit (jsdom) | 351 passed |
 | Browser E2E (installed Chrome, `E2E_BROWSER_CHANNEL=chrome`) | 25 passed, in four parallel groups |
 | Built backend + bridge, input on the simulated iPhone (v0.12.0) | with manual control off, a tap is refused and nothing arrives; with it on, tap and typing arrive; STOP after 1.3 s let 80 of 300 characters through, and input stayed refused |
 | Built backend + bridge on a PC without Apple's USB driver (v0.11.0) | reports the missing driver and how to install it |
@@ -64,6 +64,25 @@ Origin, remote sessions, rate limiting), workflows, and the AI task loop end-to-
   development shell), iPhone Mirroring observed "Paused" (355×782 pt) then "Not running".
 
 ## Real device
+
+**v0.15.0 on Windows over USB, video and sound, 2026-12-28.** Same iPhone as below, portrait. No
+input was sent for the measurements, and nothing was recorded.
+
+| Check | Result |
+|---|---|
+| Opening the tunnel | about 60 ms |
+| Pictures from the iPhone | 51 per second, longest gap 52 ms (about 6 per second with v0.14.1) |
+| Whole app in Edge and Chrome | 26–55 pictures per second, depending on what moves on the screen; typically 17 ms apart, 99 % under 47 ms |
+| Size | 1398×2034, no black edge in either browser |
+| Sound | 48–50 pieces of 20 ms per second (real time), none late, 20–170 ms waiting to be played |
+| Sound decoder against FFmpeg's | difference below −120 dB for plain frames and noise shaping; intensity stereo follows the standard where FFmpeg does not |
+| The owner's verdict with TikTok | video smooth, sound from the PC, iPhone silent |
+
+Not checked on the real iPhone: sideways, the inner display, and apps that use the camera.
+
+The simulated iPhone (`fake-coredevice.ts`) has the tunnel, the services and both streams, but no
+encryption and no real pictures. On Windows, the tests that start the bridge processes may repeat
+up to twice, because Node.js itself sometimes crashes at the start (see KNOWN_LIMITATIONS).
 
 **v0.14.1 on Windows over USB, 2026-12-28.** Same iPhone and WebDriverAgent as below, portrait.
 The owner's own touches in the app, from its activity log (time in the bridge and on the iPhone).

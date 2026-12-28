@@ -6,7 +6,14 @@ export interface FakeDevice {
   /** Its lockdown service accepts connections and never answers. */
   silent?: boolean;
 }
+export interface FakeCoreDeviceLike {
+  tunnelPort: number;
+  pairingRecord(): Record<string, string | Buffer>;
+  lockdown(request: string): string | null;
+  attach(socket: import('node:net').Socket): void;
+}
 export interface FakeState {
+  coredevice: FakeCoreDeviceLike | null;
   devices: FakeDevice[];
   wda: boolean | 'silent';
   size: { width: number; height: number };

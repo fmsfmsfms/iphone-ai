@@ -8,6 +8,7 @@ import { streamCommand } from '../../src/bridge/command.js';
 import { JpegStreamParser, jpegSize } from '../../src/bridge/mjpeg.js';
 import { HelperStreamParser, type HelperMessage } from '../../src/device/live-capture.js';
 import { waitFor } from '../helpers/context.js';
+import { FakeCoreDevice } from './fake-coredevice.js';
 import { jpeg, startFakeIPhone, type FakeIPhone } from './fake-iphone.mjs';
 
 describe('the picture stream', () => {
@@ -37,7 +38,10 @@ describe('the picture stream', () => {
   });
 });
 
-describe('the live picture process', () => {
+// Node itself sometimes crashes here within its first second (0xC0000409; docs/TESTING.md).
+const FLAKY_NODE = { retry: process.platform === 'win32' ? 2 : 0 };
+
+describe('the live picture process', FLAKY_NODE, () => {
   let phone: FakeIPhone;
   const previous = process.env.USBMUXD_SOCKET_ADDRESS;
   beforeEach(async () => {
@@ -49,17 +53,66 @@ describe('the live picture process', () => {
     await phone.close();
   });
 
-  function start() {
+  function start(media?: { picture: string; sound: boolean }) {
     const { command, args } = streamCommand()!;
-    const child = spawn(command, [...args, '--bundle-id', 'x', '--fps', '15'], { stdio: ['pipe', 'pipe', 'ignore'] });
+    const child = spawn(command, [...args, '--bundle-id', 'x', '--fps', '15', ...(media ? ['--media', JSON.stringify(media)] : [])], { stdio: ['pipe', 'pipe', 'pipe'] });
+    let errors = '';
+    child.stderr.on('data', (chunk: Buffer) => (errors += chunk.toString()));
     const parser = new HelperStreamParser();
     const messages: HelperMessage[] = [];
     child.stdout.on('data', (chunk: Buffer) => messages.push(...parser.push(chunk)));
     const exited = new Promise<number | null>((resolve) => child.once('exit', resolve));
     const frames = () => messages.flatMap((m) => (m.type === 'frame' ? [m] : []));
     const events = () => messages.flatMap((m) => (m.type === 'status' ? [m.status.event] : []));
-    return { child, messages, frames, events, exited };
+    const count = (type: HelperMessage['type']) => messages.filter((m) => m.type === type).length;
+    /** Like waitFor, but says what the process did instead. */
+    const until = (done: () => boolean) =>
+      waitFor(done).catch(() => {
+        throw new Error(`Not reached. Exit code: ${child.exitCode}; messages: ${JSON.stringify(messages.map((m) => (m.type === 'status' ? m.status : m.type)).slice(0, 8))}; log: ${errors}`);
+      });
+    const send = (command: Record<string, unknown>) => child.stdin.write(`${JSON.stringify(command)}\n`);
+    return { child, messages, frames, events, exited, count, send, until };
   }
+
+  it('sends the iPhone’s own video and sound, and lets it play again at the end', async () => {
+    const core = new FakeCoreDevice();
+    phone.state.coredevice = core;
+    const live = start({ picture: 'video', sound: true });
+    await live.until(() => live.count('video') > 5 && live.count('sound') > 5);
+    expect(live.events()).toEqual(['waiting', 'started', 'window']);
+    expect(live.messages.find((m) => m.type === 'video')).toMatchObject({ header: { seq: 1, ptW: 402, ptH: 874, pxW: 1206, pxH: 2622, key: true, codec: 'hev1.1.6.L150.B0' } });
+    expect(live.count('frame')).toBe(0);
+    live.send({ cmd: 'media', picture: 'video', sound: false });
+    await live.until(() => core.actions.filter((a) => a === 'start video').length === 2);
+    expect(core.actions).toEqual(['start video', 'start audio', 'mediastreamstop', 'start video']);
+    live.send({ cmd: 'stop' });
+    expect(await live.exited).toBe(0);
+    expect(core.actions.at(-1)).toBe('mediastreamstop');
+    expect(phone.requests).toEqual([]);
+  });
+
+  it.each(['sideways', 'refused'])('shows WebDriverAgent’s pictures when the video is %s, and keeps the sound', async (why) => {
+    const core = new FakeCoreDevice();
+    if (why === 'sideways') core.orientation = 'rot90';
+    else core.refuse = 'video';
+    phone.state.coredevice = core;
+    const live = start({ picture: 'video', sound: true });
+    await live.until(() => live.count('frame') > 2 && live.count('sound') > 2);
+    expect(live.count('video')).toBe(0);
+    live.child.stdin.end();
+    expect(await live.exited).toBe(0);
+  });
+
+  it('can play the sound without a picture', async () => {
+    phone.state.coredevice = new FakeCoreDevice();
+    const live = start({ picture: 'none', sound: true });
+    await live.until(() => live.count('sound') > 5);
+    expect(live.count('video') + live.count('frame')).toBe(0);
+    live.send({ cmd: 'media', picture: 'jpeg', sound: true });
+    await live.until(() => live.count('frame') > 0);
+    live.child.stdin.end();
+    expect(await live.exited).toBe(0);
+  });
 
   it('delivers pictures with their size in points, only reads, and ends when told to', async () => {
     const live = start();

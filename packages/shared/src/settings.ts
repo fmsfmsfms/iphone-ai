@@ -38,6 +38,11 @@ export interface ConnectionSettings {
     liveCapture: boolean;
     /** Frames per second requested from the live capture helper (5–15). */
     liveFps: number;
+    /**
+     * USB connection only: the iPhone's sound plays on this computer and the
+     * iPhone itself is silent while iPhone AI is open.
+     */
+    liveSound: boolean;
   };
 }
 

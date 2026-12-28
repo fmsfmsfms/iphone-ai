@@ -350,6 +350,7 @@ export function ConnectionSection() {
     ...draft.screenshot,
     liveCapture: draft.screenshot.liveCapture ?? true,
     liveFps: draft.screenshot.liveFps ?? DEFAULT_LIVE_FPS,
+    liveSound: draft.screenshot.liveSound ?? true,
   };
   const liveError = stream?.liveError ? liveErrorText(stream.liveError, t) : null;
   const liveProblem = shot.liveCapture && stream && !stream.liveAvailable ? liveError : null;
@@ -453,6 +454,16 @@ export function ConnectionSection() {
             isDisabled={!shot.liveCapture}
             error={errorFor(form.errors, 'screenshot.liveFps')}
           />
+          {status?.server.usb ? (
+            <SwitchRow
+              label={t('settings.connection.sound.label')}
+              description={t('settings.connection.sound.description')}
+              isSelected={shot.liveSound}
+              isDisabled={!shot.liveCapture}
+              onChange={(liveSound) => form.set('screenshot', { ...shot, liveSound })}
+              error={errorFor(form.errors, 'screenshot.liveSound')}
+            />
+          ) : null}
         </Rows>
         <h3 className="mt-5 mb-1 text-[11px] font-semibold tracking-wide text-muted uppercase">{t('settings.connection.polling.subtitle')}</h3>
         {!shot.liveCapture ? <p className="mb-2 text-xs leading-relaxed text-muted">{t('settings.connection.live.off')}</p> : null}

@@ -238,6 +238,7 @@ function sanitize(settings: AppSettings): void {
   if (!settings.remote.passcodeSet) settings.remote.enabled = false;
   const screenshot = settings.connection.screenshot;
   if (typeof screenshot.liveCapture !== 'boolean') screenshot.liveCapture = true;
+  if (typeof screenshot.liveSound !== 'boolean') screenshot.liveSound = true;
   screenshot.liveFps = Number.isFinite(screenshot.liveFps)
     ? Math.min(MAX_LIVE_FPS, Math.max(MIN_LIVE_FPS, Math.round(screenshot.liveFps)))
     : DEFAULT_LIVE_FPS;

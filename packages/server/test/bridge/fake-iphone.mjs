@@ -94,6 +94,8 @@ export async function startFakeIPhone(options = {}) {
     error: null, // WebDriverAgent error message for every request
     /** 'silent': input is carried out but never answered; 'refuse': it fails with a message that quotes the request. */
     inputAnswer: 'normal',
+    /** Its video and sound service (fake-coredevice.ts); null: an iPhone without one. */
+    coredevice: null,
     ...options,
   };
   const requests = [];
@@ -260,6 +262,11 @@ export async function startFakeIPhone(options = {}) {
         send(devices.length ? `<dict><key>DeviceList</key><array>${devices.join('')}</array></dict>` : '<dict><key>DeviceList</key><array/></dict>');
         return;
       }
+      if (field('MessageType') === 'ReadPairRecord' && state.coredevice) {
+        const record = Object.entries(state.coredevice.pairingRecord()).map(([key, v]) => `<key>${key}</key>${Buffer.isBuffer(v) ? `<data>${v.toString('base64')}</data>` : `<string>${v}</string>`}`);
+        send(`<dict><key>PairRecordData</key><data>${plist(`<dict>${record.join('')}</dict>`).toString('base64')}</data></dict>`);
+        return;
+      }
       if (field('MessageType') !== 'Connect') return result(1);
       const device = state.devices.find((d) => d.id === Number(field('DeviceID')));
       const swapped = Number(field('PortNumber'));
@@ -269,7 +276,13 @@ export async function startFakeIPhone(options = {}) {
       if (port === 62078) {
         socket.off('data', onData);
         result(0);
-        if (!device.silent) socket.on('data', () => lockdown(socket, device));
+        if (!device.silent) socket.on('data', (request) => lockdown(socket, device, request.toString('utf8')));
+        return;
+      }
+      if (state.coredevice && port === state.coredevice.tunnelPort) {
+        socket.off('data', onData);
+        result(0);
+        state.coredevice.attach(socket);
         return;
       }
       if (port === 9100 && state.wda !== false) {
@@ -299,8 +312,10 @@ export async function startFakeIPhone(options = {}) {
     socket.on('close', () => clearInterval(timer));
   }
 
-  function lockdown(socket, device) {
+  function lockdown(socket, device, request) {
+    const special = state.coredevice?.lockdown(request);
     const xml = plist(
+      special ? `<dict>${special}</dict>` :
       `<dict><key>Request</key><string>GetValue</string><key>Value</key><dict>` +
         `<key>DeviceName</key><string>Sam &amp; Kim’s iPhone</string><key>PasswordProtected</key><true/><key>UniqueChipID</key><integer>123</integer>` +
         `<key>ProductType</key><string>${device.productType}</string><key>ProductVersion</key><string>26.1</string></dict></dict>`,

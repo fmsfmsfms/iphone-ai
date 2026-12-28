@@ -126,6 +126,9 @@ registerMessages('settings', {
     'connection.live.available': 'Live capture available',
     'connection.live.unavailable': 'Live capture unavailable — screenshots are polled instead',
     'connection.live.off': 'Live capture is off — screenshots are polled',
+    'connection.sound.label': 'Play the iPhone’s sound on this computer',
+    'connection.sound.description':
+      'While iPhone AI is open, sound comes only from this computer and the iPhone is silent. Turn it off to hear the iPhone itself, or when an app on it needs to record sound or video. Needs iOS 27.',
     'connection.polling.subtitle': 'Polled screenshots (fallback)',
     'connection.polling.active.label': 'Rate while you’re active',
     'connection.polling.active.description': 'Used while you interact with the iPhone or the AI is working.',
@@ -672,6 +675,9 @@ registerMessages('settings', {
     'connection.live.available': 'الالتقاط المباشر متاح',
     'connection.live.unavailable': 'الالتقاط المباشر غير متاح — تُلتقط لقطات دورية بدلًا منه',
     'connection.live.off': 'الالتقاط المباشر متوقف — تُلتقط لقطات دورية',
+    'connection.sound.label': 'تشغيل صوت الـ iPhone على هذا الكمبيوتر',
+    'connection.sound.description':
+      'ما دام iPhone AI مفتوحًا، يصدر الصوت من هذا الكمبيوتر فقط ويبقى الـ iPhone صامتًا. أوقفه لتسمع الـ iPhone نفسه، أو عندما يحتاج تطبيق عليه إلى تسجيل الصوت أو الفيديو. يتطلب iOS 27.',
     'connection.polling.subtitle': 'اللقطات الدورية (بديل احتياطي)',
     'connection.polling.active.label': 'المعدل أثناء نشاطك',
     'connection.polling.active.description': 'يُستخدم أثناء تفاعلك مع iPhone أو أثناء عمل الذكاء الاصطناعي.',

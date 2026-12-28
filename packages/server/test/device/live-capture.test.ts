@@ -228,6 +228,61 @@ function recordingLogger(): { log: Logger; lines: { level: string; msg: string; 
   return { log, lines };
 }
 
+describe('video and sound over USB', () => {
+  const media = (s: Setup) => {
+    const start = s.helper.starts().at(-1)?.argv ?? [];
+    const first = start.includes('--media') ? [start[start.indexOf('--media') + 1]!] : [];
+    return [...first, ...s.helper.stdinLines()].map((line) => JSON.parse(line) as Record<string, unknown>).filter((c) => c.cmd === 'media' || c.cmd === 'key');
+  };
+
+  it('asks for what the open windows can show and play', async () => {
+    const s = setup({}, { media: true });
+    s.live.setDemand({ video: true, sound: false });
+    s.viewers.count = 1;
+    s.live.evaluate();
+    await waitFor(() => s.frames.length > 0);
+    s.live.requestKeyPicture();
+    s.live.setDemand({ video: true, sound: true });
+    s.live.setDemand({ video: true, sound: true });
+    const { screenshot } = s.c.settings.get().connection;
+    s.c.settings.update({ connection: { screenshot: { ...screenshot, liveSound: false } } });
+    s.live.setDemand({ video: false, sound: true });
+    await waitFor(() => media(s).length >= 5);
+    expect(media(s)).toEqual([
+      { cmd: 'media', picture: 'video', sound: false },
+      { cmd: 'key' },
+      { cmd: 'media', picture: 'video', sound: true },
+      { cmd: 'media', picture: 'video', sound: false },
+      { cmd: 'media', picture: 'jpeg', sound: false },
+    ]);
+    expect(s.helper.starts()).toHaveLength(1);
+  });
+
+  it('keeps the sound without a viewer, and stops with it', async () => {
+    const s = setup({}, { media: true });
+    s.live.setDemand({ video: true, sound: true });
+    await waitFor(() => s.helper.starts().length === 1);
+    await waitFor(() => media(s).length === 1);
+    expect(media(s)).toEqual([{ cmd: 'media', picture: 'none', sound: true }]);
+    s.live.setDemand({ video: false, sound: false });
+    await waitFor(() => s.helper.log().some((e) => e.event === 'exit'));
+  });
+
+  it('never sends any of it to the macOS helper', async () => {
+    const s = setup();
+    s.live.setDemand({ video: true, sound: true });
+    await sleep(150);
+    expect(s.helper.starts()).toHaveLength(0); // sound alone does not start it
+    s.viewers.count = 1;
+    s.live.evaluate();
+    await waitFor(() => s.frames.length > 0);
+    s.live.requestKeyPicture();
+    s.live.setDemand({ video: false, sound: false });
+    await sleep(100);
+    expect(media(s)).toEqual([]);
+  });
+});
+
 interface Setup {
   c: CoreContext;
   device: PolledLiveDevice;
@@ -240,7 +295,7 @@ interface Setup {
 
 function setup(
   scenario: FakeScenario = {},
-  options: { timings?: Partial<LiveCaptureTimings>; liveFps?: number; log?: Logger; script?: ScriptStep[] } = {},
+  options: { timings?: Partial<LiveCaptureTimings>; liveFps?: number; log?: Logger; script?: ScriptStep[]; media?: boolean } = {},
 ): Setup {
   core = createCoreContext();
   if (options.liveFps) {
@@ -249,7 +304,7 @@ function setup(
   const device = new PolledLiveDevice();
   const helper = options.script ? scriptedHelper(core.dir, options.script) : fakeHelper(core.dir, scenario);
   const hub = core.hub;
-  live = new LiveCapture({ device, settings: core.settings, hub, log: options.log ?? silentLogger, helper: helper.command, timings: { ...FAST, ...options.timings } });
+  live = new LiveCapture({ device, settings: core.settings, hub, log: options.log ?? silentLogger, helper: helper.command, timings: { ...FAST, ...options.timings }, media: options.media });
   const viewers = { count: 0 };
   live.setViewerSource(() => viewers.count);
   const frames: Setup['frames'] = [];

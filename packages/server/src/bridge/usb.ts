@@ -3,11 +3,12 @@
 // listens on 127.0.0.1:27015 and speaks the usbmux protocol: list the attached
 // devices, or connect a socket to a TCP port on one of them.
 //
-// Only two ports on the phone are ever used: lockdown (name and iOS version,
-// which it tells without pairing) and WebDriverAgent. Pairing records, which
-// hold private keys, are never requested.
+// Ports used on the phone: lockdown (name and iOS version, which it tells
+// without pairing), WebDriverAgent, and the tunnel for video and sound
+// (coredevice/), the only thing that needs the pairing record.
 
 import net from 'node:net';
+import type { Duplex } from 'node:stream';
 
 import { asDict, decodePlist, encodePlist, type PlistValue } from './plist.js';
 
@@ -41,6 +42,14 @@ export interface IPhoneInfo {
   iosVersion: string;
 }
 
+/** Proof that the iPhone trusts this PC, kept by Apple's USB service. Secret: never store or log it. */
+export interface PairingRecord {
+  hostId: string;
+  systemId: string;
+  certificate: Buffer;
+  key: Buffer;
+}
+
 /** The port in `USBMUXD_SOCKET_ADDRESS` (same variable as Apple-device tools use); only loopback is accepted. */
 export function usbmuxPort(address: string | undefined): number {
   if (!address) return DEFAULT_USBMUX_PORT;
@@ -51,7 +60,7 @@ export function usbmuxPort(address: string | undefined): number {
 }
 
 /** Reads exactly `length` bytes; what follows them stays in the socket. */
-function readExactly(socket: net.Socket, length: number): Promise<Buffer> {
+function readExactly(socket: Duplex, length: number): Promise<Buffer> {
   if (length === 0) return Promise.resolve(Buffer.alloc(0));
   return new Promise((resolve, reject) => {
     const cleanup = () => {
@@ -86,6 +95,15 @@ function readExactly(socket: net.Socket, length: number): Promise<Buffer> {
 function checkedLength(length: number, minimum: number): number {
   if (length < minimum || length > MAX_MESSAGE_BYTES) throw new UsbError('protocol', 'Unexpected answer from the USB service.');
   return length;
+}
+
+async function lockdownRequest(socket: Duplex, message: Record<string, PlistValue>): Promise<Record<string, PlistValue>> {
+  const body = encodePlist({ Label: 'iphone-ai', ProtocolVersion: '2', ...message });
+  const head = Buffer.alloc(4);
+  head.writeUInt32BE(body.length);
+  socket.write(Buffer.concat([head, body]));
+  const length = checkedLength((await readExactly(socket, 4)).readUInt32BE(0), 1);
+  return asDict(parse(await readExactly(socket, length)));
 }
 
 export class UsbMux {
@@ -130,15 +148,37 @@ export class UsbMux {
     const socket = await this.connect(device, LOCKDOWN_PORT, timeoutMs);
     armTimeout(socket, timeoutMs);
     try {
-      const body = encodePlist({ Label: 'iphone-ai', Request: 'GetValue' });
-      const head = Buffer.alloc(4);
-      head.writeUInt32BE(body.length);
-      socket.write(Buffer.concat([head, body]));
-      const length = checkedLength((await readExactly(socket, 4)).readUInt32BE(0), 1);
-      const value = asDict(asDict(parse(await readExactly(socket, length))).Value);
+      const value = asDict((await lockdownRequest(socket, { Request: 'GetValue' })).Value);
       if (typeof value.ProductType !== 'string') throw new UsbError('protocol', 'The iPhone did not say what model it is.');
       if (!value.ProductType.startsWith('iPhone')) return null;
       return { productType: value.ProductType, iosVersion: typeof value.ProductVersion === 'string' ? value.ProductVersion : '?' };
+    } finally {
+      socket.destroy();
+    }
+  }
+
+  /** Only for the video tunnel (coredevice/tunnel.ts). */
+  async pairingRecord(device: UsbDevice, timeoutMs = 3000): Promise<PairingRecord> {
+    const reply = await this.withSocket(timeoutMs, (socket) => this.request(socket, { MessageType: 'ReadPairRecord', PairRecordID: device.udid }));
+    const record = Buffer.isBuffer(reply.PairRecordData) ? asDict(parse(reply.PairRecordData)) : {};
+    const { HostID, SystemBUID, HostCertificate, HostPrivateKey } = record;
+    if (typeof HostID !== 'string' || typeof SystemBUID !== 'string' || !Buffer.isBuffer(HostCertificate) || !Buffer.isBuffer(HostPrivateKey)) {
+      throw new UsbError('refused', 'The iPhone does not trust this PC yet. Unlock it and tap Trust.');
+    }
+    return { hostId: HostID, systemId: SystemBUID, certificate: HostCertificate, key: HostPrivateKey };
+  }
+
+  /** Asks the iPhone to start one of its services; `secure` turns the connection into a TLS one. */
+  async startService(device: UsbDevice, service: string, record: PairingRecord, secure: (socket: net.Socket) => Promise<Duplex>, timeoutMs = 3000): Promise<{ port: number; secure: boolean }> {
+    const socket = await this.connect(device, LOCKDOWN_PORT, timeoutMs);
+    armTimeout(socket, timeoutMs);
+    try {
+      const session = await lockdownRequest(socket, { Request: 'StartSession', HostID: record.hostId, SystemBUID: record.systemId });
+      if (session.Error) throw new UsbError('refused', 'The iPhone does not trust this PC. Unlock it and tap Trust.');
+      const link = session.EnableSessionSSL === true ? await secure(socket) : socket;
+      const answer = await lockdownRequest(link, { Request: 'StartService', Service: service });
+      if (typeof answer.Port !== 'number') throw new UsbError('refused', 'The iPhone did not start its developer service. Unlock it and turn on Developer Mode.');
+      return { port: answer.Port, secure: answer.EnableServiceSSL === true };
     } finally {
       socket.destroy();
     }

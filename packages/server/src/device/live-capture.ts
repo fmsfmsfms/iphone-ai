@@ -18,7 +18,12 @@
 // unlike Mirroir's screenshot — it may run while Mirroring is paused.
 //
 // On Windows bridge/stream.ts takes the helper's place: the same protocol, with
-// the picture coming over USB.
+// the picture coming over USB, plus:
+//   type 0x03 VIDEO   like FRAME, with {key, codec} in the header and one H.265
+//                     access unit instead of the JPEG
+//   type 0x04 SOUND   16-bit stereo samples at 48 kHz
+// stdin: {"cmd":"media","picture":"video"|"jpeg"|"none","sound":bool}, {"cmd":"key"}.
+// It then also runs without a viewer while a client plays the sound.
 //
 // Lifecycle: the helper runs while a viewer is visible or an AI task /
 // workflow holds control, live capture is enabled, Screen Recording is
@@ -87,6 +92,8 @@ export const LIVE_CONFLICT_REASON = 'live view turned off: it made Mirroir repor
 
 const MSG_STATUS = 0x01;
 const MSG_FRAME = 0x02;
+const MSG_VIDEO = 0x03;
+const MSG_SOUND = 0x04;
 /** Upper bound for one helper message (a 1600-px JPEG is far smaller). */
 const MAX_MESSAGE_BYTES = 32 * 1024 * 1024;
 /** A helper session that delivered frames this long is healthy: its exit resets the backoff. */
@@ -117,11 +124,16 @@ export interface HelperFrameHeader {
   /** JPEG size in pixels. */
   pxW: number;
   pxH: number;
+  /** VIDEO only. */
+  key?: boolean;
+  codec?: string;
 }
 
 export type HelperMessage =
   | { type: 'status'; status: HelperStatus }
   | { type: 'frame'; header: HelperFrameHeader; jpeg: Buffer }
+  | { type: 'video'; header: HelperFrameHeader; data: Buffer }
+  | { type: 'sound'; samples: Buffer }
   | { type: 'unknown'; code: number };
 
 export class HelperProtocolError extends Error {
@@ -151,7 +163,8 @@ function decodeMessage(type: number, payload: Buffer): HelperMessage {
     }
     return { type: 'status', status };
   }
-  if (type === MSG_FRAME) {
+  if (type === MSG_SOUND) return { type: 'sound', samples: payload };
+  if (type === MSG_FRAME || type === MSG_VIDEO) {
     if (payload.length < 4) throw new HelperProtocolError('FRAME payload is too short.');
     const headerLength = payload.readUInt32BE(0);
     if (headerLength === 0 || 4 + headerLength > payload.length) {
@@ -176,6 +189,10 @@ function decodeMessage(type: number, payload: Buffer): HelperMessage {
     }
     const jpeg = payload.subarray(4 + headerLength);
     if (jpeg.length === 0) throw new HelperProtocolError('FRAME has no image data.');
+    if (type === MSG_VIDEO) {
+      if (typeof header.codec !== 'string') throw new HelperProtocolError('VIDEO header has no codec.');
+      return { type: 'video', header, data: jpeg };
+    }
     return { type: 'frame', header, jpeg };
   }
   return { type: 'unknown', code: type };
@@ -397,9 +414,18 @@ export interface LiveCaptureOptions {
   /** Shown when `helper` is null. */
   unavailableReason?: string | null;
   timings?: Partial<LiveCaptureTimings>;
+  /** The helper is bridge/stream.ts, which also has video and sound. */
+  media?: boolean;
 }
 
-/** One relayed live frame (JPEG) and its `/ws/screen` message, encoded once for every viewer. */
+/** What the connected screens can show and play (http/ws-screen.ts). */
+export interface ScreenDemand {
+  /** Every one of them can show H.265. */
+  video: boolean;
+  sound: boolean;
+}
+
+/** One relayed live frame (JPEG, or H.265 over USB) and its `/ws/screen` message, encoded once for every viewer. */
 export class LiveFrame {
   private encoded: Buffer | null = null;
 
@@ -490,6 +516,10 @@ export class LiveCapture extends EventEmitter {
   private readonly helper: CaptureHelperCommand | null;
   private readonly unavailableReason: string;
   private readonly t: LiveCaptureTimings;
+  private readonly media: boolean;
+  private demand: ScreenDemand = { video: false, sound: false };
+  /** The last media command the running helper got. */
+  private sentMedia = '';
 
   private started = false;
   private session: HelperSession | null = null;
@@ -541,6 +571,7 @@ export class LiveCapture extends EventEmitter {
     this.helper = options.helper;
     this.unavailableReason = options.unavailableReason ?? 'the iphone-ai-capture helper is not installed';
     this.t = { ...DEFAULT_LIVE_TIMINGS, ...options.timings };
+    this.media = options.media ?? false;
   }
 
   // ───────────────────────────── lifecycle ─────────────────────────────
@@ -567,6 +598,7 @@ export class LiveCapture extends EventEmitter {
         const fpsChanged = cfg.liveFps !== previous.liveFps;
         if (fpsChanged) this.sendConfig();
         const toggled = cfg.liveCapture !== previous.liveCapture;
+        if (this.media && cfg.liveSound !== previous.liveSound) this.log.info(cfg.liveSound ? 'The iPhone’s sound plays on this computer' : 'The iPhone plays its own sound');
         previous = cfg;
         // Changing the switch or the frame rate is the user's way to try live capture again.
         const cleared = (toggled || fpsChanged) && this.clearConflict();
@@ -619,6 +651,47 @@ export class LiveCapture extends EventEmitter {
   /** ScreenStream provides the number of visible viewers. */
   setViewerSource(source: () => number): void {
     this.viewerSource = source;
+  }
+
+  setDemand(demand: ScreenDemand): void {
+    this.demand = demand;
+    this.evaluate();
+  }
+
+  /** A viewer needs a picture that does not build on earlier ones. */
+  requestKeyPicture(): void {
+    this.command({ cmd: 'key' });
+  }
+
+  private get soundWanted(): boolean {
+    return this.media && this.demand.sound && this.settings.get().connection.screenshot.liveSound;
+  }
+
+  private isWatched(): boolean {
+    const { controlOwner } = this.device.getStatus();
+    return controlOwner === 'ai' || controlOwner === 'workflow' || this.viewerSource() > 0;
+  }
+
+  private mediaCommand(): string {
+    return JSON.stringify({ cmd: 'media', picture: !this.isWatched() ? 'none' : this.demand.video ? 'video' : 'jpeg', sound: this.soundWanted });
+  }
+
+  private sendMedia(): void {
+    const next = this.mediaCommand();
+    if (!this.media || !this.session || next === this.sentMedia) return;
+    this.sentMedia = next;
+    this.command(JSON.parse(next) as Record<string, unknown>);
+  }
+
+  /** To bridge/stream.ts; the macOS helper does not know these commands. */
+  private command(command: Record<string, unknown>): void {
+    const session = this.session;
+    if (!this.media || !session || session.stopping || session.ended) return;
+    try {
+      session.child.stdin?.write(`${JSON.stringify(command)}\n`);
+    } catch {
+      // the exit handler deals with a dead helper
+    }
   }
 
   // ───────────────────────────── queries ─────────────────────────────
@@ -700,8 +773,7 @@ export class LiveCapture extends EventEmitter {
     if (state !== 'connected' && state !== 'paused') {
       return { ok: false, reason: 'iPhone Mirroring is not running', immediate: false };
     }
-    const controlled = status.controlOwner === 'ai' || status.controlOwner === 'workflow';
-    if (!controlled && this.viewerSource() === 0) {
+    if (!this.isWatched() && !this.soundWanted) {
       return { ok: false, reason: 'no visible viewer', immediate: false };
     }
     return { ok: true };
@@ -718,6 +790,7 @@ export class LiveCapture extends EventEmitter {
         this.stopTimer = null;
       }
       this.ensureRunning();
+      this.sendMedia();
     } else {
       if (this.retryTimer) {
         // Not needed any more: the next start is scheduled when it is needed again (backoff kept).
@@ -928,6 +1001,10 @@ export class LiveCapture extends EventEmitter {
       '--quality',
       String(LIVE_JPEG_QUALITY),
     ];
+    if (this.media) {
+      this.sentMedia = this.mediaCommand();
+      args.push('--media', this.sentMedia);
+    }
     let child: ChildProcess;
     try {
       // Not detached: the helper stays in the backend's process group, which
@@ -1089,7 +1166,9 @@ export class LiveCapture extends EventEmitter {
     for (const message of messages) {
       if (session.ended || session.stopping) return;
       if (message.type === 'status') this.onStatus(session, message.status);
-      else if (message.type === 'frame') this.onFrame(session, message.header, message.jpeg);
+      else if (message.type === 'frame') this.onFrame(session, message.header, message.jpeg, 'image/jpeg');
+      else if (message.type === 'video') this.onFrame(session, message.header, message.data, 'video/hevc');
+      else if (message.type === 'sound') this.emit('sound', message.samples);
       else this.log.debug('Ignoring an unknown live capture message', { type: message.code });
     }
   }
@@ -1140,7 +1219,7 @@ export class LiveCapture extends EventEmitter {
     this.emitState();
   }
 
-  private onFrame(session: HelperSession, header: HelperFrameHeader, jpeg: Buffer): void {
+  private onFrame(session: HelperSession, header: HelperFrameHeader, jpeg: Buffer, mimeType: LiveFrameHeader['mimeType']): void {
     const receivedAt = Date.now();
     const geometry = this.device.geometry;
     // Touch coordinates may only be derived from this frame when its window size matches Mirroir's.
@@ -1151,7 +1230,8 @@ export class LiveCapture extends EventEmitter {
       latencyMs: Math.max(0, receivedAt - header.ts),
       widthPx: header.pxW,
       heightPx: header.pxH,
-      mimeType: 'image/jpeg',
+      mimeType,
+      ...(mimeType === 'video/hevc' ? { key: header.key === true, codec: header.codec } : {}),
       pxPerPt: Math.round((header.pxW / header.ptW) * 10000) / 10000,
       geometry: matching,
       source: 'screencapturekit',
@@ -1227,6 +1307,7 @@ export class LiveCapture extends EventEmitter {
     this.lastPolled = frame;
     const session = this.session;
     if (!previous || !session || session.stopping || session.phase !== 'capturing' || session.frames === 0) return;
+    if (this.media && !this.isWatched()) return; // sound only: no pictures were asked for
     const lastLive = this.lastFrameAt ?? 0;
     const previousStarted = previous.meta.capturedAt - previous.meta.latencyMs;
     if (previousStarted <= lastLive) return;

@@ -19,8 +19,18 @@
   app with more elements takes longer; after 27 s the reading is given up.
   Skipping that check takes about 1 s but lists hidden texts as if they were on screen.
 - **WebDriverAgent has to be installed, signed and started by hand** (SETUP §9).
-- **The live picture has about 6 pictures per second**, not full video. A higher rate, lower
-  quality or half size did not make WebDriverAgent faster (measured).
+- **Smooth video and sound need iOS 27.** Otherwise, and whenever the screen is turned sideways
+  (also the inner display of a folding iPhone), the picture comes from WebDriverAgent at about 6
+  pictures per second.
+- **Apps that use the camera or the microphone:** the video cannot start while they do, and they
+  cannot record while it runs.
+- **In a browser the sound starts after the first click or key press** in the page; until then the
+  iPhone plays it. Turning the sound setting off or on interrupts the picture for a moment.
+- **Smooth video needs a window on this PC** or an https address, and a browser that can decode
+  H.265. If one of the open windows cannot, all of them get the slower pictures.
+- **Node.js sometimes crashes on the tested PC** (Node 24.15.0, Windows preview build 26300) about
+  0.2 s after a process that uses the network has started: 17 of 1152 starts under full load, also
+  with a 20-line program without any of our code. iPhone AI restarts the two processes it starts.
 - **A touch is sent when you let go**, not while you move: WebDriverAgent takes only complete
   gestures. A tap then takes about 0.4 s and a page swipe about 0.7 s, of which about 0.3 s are
   spent inside iOS's own test tools. Up to three touches in a row are kept and sent one by one.

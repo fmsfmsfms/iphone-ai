@@ -136,12 +136,31 @@ export interface FrameMeta {
 /**
  * Header of every binary message on the `/ws/screen` WebSocket:
  * `[4-byte big-endian uint32 H][H bytes UTF-8 JSON LiveFrameHeader][JPEG bytes]`.
+ *
+ * Over USB (Windows) a picture can also be one H.265 access unit (Annex B): only
+ * for connections opened with `?video=1`, and each needs the pictures before it,
+ * back to the last one with `key`.
  */
 export type LiveFrameHeader = FrameMeta & {
-  mimeType: 'image/jpeg';
+  mimeType: 'image/jpeg' | 'video/hevc';
   source: 'screencapturekit';
   receivedAt: number;
+  /** H.265 only: can be decoded without an earlier picture. */
+  key?: boolean;
+  /** H.265 only: the WebCodecs codec string. */
+  codec?: string;
 };
+
+/**
+ * Header of a `/ws/screen` message with the iPhone's sound (USB only) instead of
+ * a picture; interleaved 16-bit little-endian samples follow. A client gets sound
+ * after it sent `{"sound":true}`; it goes to one client only.
+ */
+export interface LiveSoundHeader {
+  sound: true;
+  rate: number;
+  channels: number;
+}
 
 /** How the live viewer currently gets frames. */
 export type StreamMode = 'polling-screenshots' | 'live-screencapturekit';

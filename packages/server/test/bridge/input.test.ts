@@ -48,7 +48,10 @@ async function withBridge(permissions: object, address: string, run: (b: { clien
   }
 }
 
-describe('input on the simulated iPhone', () => {
+// Node itself sometimes crashes here within its first second (0xC0000409; docs/TESTING.md).
+const FLAKY_NODE = { retry: process.platform === 'win32' ? 2 : 0 };
+
+describe('input on the simulated iPhone', FLAKY_NODE, () => {
   let phone: FakeIPhone;
   beforeEach(async () => {
     phone = await startFakeIPhone();

@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type WebSocket from 'ws';
 
 import { silentLogger } from '../../src/core/logger.js';
-import { decodeLiveFrameMessage, LiveCapture, LiveFrame } from '../../src/device/live-capture.js';
+import { decodeLiveFrameMessage, LiveCapture, LiveFrame, type ScreenDemand } from '../../src/device/live-capture.js';
 import { REMOTE_SCREEN_MAX_FPS, SCREEN_WS_MAX_BUFFERED_BYTES, ScreenRelay, type ScreenSocket } from '../../src/http/ws-screen.js';
 import { makeTempDir, sleep, waitFor } from '../helpers/context.js';
 import { fakeHelper, fakeJpeg, type FakeHelper } from '../live-capture/helpers.js';
@@ -26,6 +26,14 @@ import {
 
 class FakeFeed extends EventEmitter {
   current: LiveFrame | null = null;
+  demand: ScreenDemand | null = null;
+  keyRequests = 0;
+  setDemand(demand: ScreenDemand): void {
+    this.demand = demand;
+  }
+  requestKeyPicture(): void {
+    this.keyRequests += 1;
+  }
   latest(): LiveFrame | null {
     return this.current;
   }
@@ -53,6 +61,97 @@ class FakeSocket implements ScreenSocket {
     return this.sent.map((m) => decodeLiveFrameMessage(m).header.seq);
   }
 }
+
+/** One H.265 picture (USB). */
+function video(seq: number, key = false): LiveFrame {
+  const { meta } = frame(seq);
+  return new LiveFrame({ ...meta, mimeType: 'video/hevc', key, codec: 'hev1.1.6.L150.B0' }, Buffer.from([0, 0, 0, 1, 2, 1]), { width: 410, height: 898 });
+}
+
+describe('ScreenRelay: video and sound over USB', () => {
+  it('starts with a key picture and asks for one', () => {
+    const feed = new FakeFeed();
+    const relay = new ScreenRelay(feed);
+    const socket = new FakeSocket();
+    relay.add('a', socket, { remote: false, video: true });
+    feed.push(video(1));
+    expect(socket.sent).toHaveLength(0);
+    expect(feed.keyRequests).toBe(1);
+    feed.push(video(2, true));
+    feed.push(video(3));
+    expect(socket.seqs()).toEqual([2, 3]);
+    relay.close();
+  });
+
+  it('after a skipped picture waits for the next key picture', () => {
+    const feed = new FakeFeed();
+    const relay = new ScreenRelay(feed);
+    const socket = new FakeSocket();
+    relay.add('a', socket, { remote: false, video: true });
+    feed.push(video(1, true));
+    socket.bufferedAmount = SCREEN_WS_MAX_BUFFERED_BYTES + 1;
+    feed.push(video(2));
+    socket.bufferedAmount = 0;
+    feed.push(video(3));
+    feed.push(video(4, true));
+    feed.push(video(5));
+    expect(socket.seqs()).toEqual([1, 4, 5]);
+    relay.close();
+  });
+
+  it('does not leave out pictures for a remote session, which would break the video', () => {
+    const feed = new FakeFeed();
+    const relay = new ScreenRelay(feed, () => 1000);
+    const socket = new FakeSocket();
+    relay.add('a', socket, { remote: true, video: true });
+    feed.push(video(1, true));
+    for (let seq = 2; seq <= 30; seq += 1) feed.push(video(seq));
+    expect(socket.sent).toHaveLength(30);
+    relay.close();
+  });
+
+  it('asks for video only while every connection can show it', () => {
+    const feed = new FakeFeed();
+    const relay = new ScreenRelay(feed);
+    relay.add('a', new FakeSocket(), { remote: false, video: true });
+    expect(feed.demand).toEqual({ video: true, sound: false });
+    const other = new FakeSocket();
+    const remove = relay.add('b', other, { remote: true });
+    expect(feed.demand).toEqual({ video: false, sound: false });
+    feed.push(video(1, true)); // still on its way
+    expect(other.sent).toHaveLength(0);
+    remove();
+    expect(feed.demand).toEqual({ video: true, sound: false });
+    relay.close();
+  });
+
+  it('plays the sound in one window only: the newest one on this computer', () => {
+    const feed = new FakeFeed();
+    const relay = new ScreenRelay(feed);
+    const [first, second, phone] = [new FakeSocket(), new FakeSocket(), new FakeSocket()];
+    relay.add('first', first, { remote: false });
+    relay.add('second', second, { remote: false });
+    relay.add('phone', phone, { remote: true });
+    feed.emit('sound', Buffer.alloc(4));
+    expect([first, second, phone].map((s) => s.sent.length)).toEqual([0, 0, 0]);
+    relay.setSound('phone', true);
+    expect(feed.demand).toEqual({ video: false, sound: true });
+    feed.emit('sound', Buffer.alloc(4));
+    relay.setSound('first', true);
+    feed.emit('sound', Buffer.alloc(4));
+    relay.setSound('second', true);
+    feed.emit('sound', Buffer.from([1, 2, 3, 4]));
+    expect([first, second, phone].map((s) => s.sent.length)).toEqual([1, 1, 1]);
+    const message = second.sent[0]!;
+    const headerLength = message.readUInt32BE(0);
+    expect(JSON.parse(message.toString('utf8', 4, 4 + headerLength))).toEqual({ sound: true, rate: 48000, channels: 2 });
+    expect([...message.subarray(4 + headerLength)]).toEqual([1, 2, 3, 4]);
+    second.bufferedAmount = 1_000_000; // too late to play: left out
+    feed.emit('sound', Buffer.alloc(4));
+    expect(second.sent).toHaveLength(1);
+    relay.close();
+  });
+});
 
 function frame(seq: number): LiveFrame {
   return new LiveFrame(

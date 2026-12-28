@@ -97,11 +97,13 @@ backend ──stdio MCP── bridge ──127.0.0.1:27015── Apple's USB ser
                                                           ├─ lockdown (model, iOS version)
                                                           └─ WebDriverAgent :8100 (screen, texts, input)
 
-backend ──stdout── stream.ts ──same service and cable── WebDriverAgent :9100 (live picture)
+backend ──stdout── stream.ts ──same service and cable─┬─ CoreDevice tunnel (video and sound, iOS 27)
+                                                      └─ WebDriverAgent :9100 (pictures, the fallback)
 ```
 
-- `usb.ts` speaks the usbmux protocol of Apple's USB service. It never asks for pairing
-  records (they contain private keys), and ignores devices that are not iPhones or are
+- `usb.ts` speaks the usbmux protocol of Apple's USB service. Only `stream.ts` asks it for this
+  PC's pairing record, for the encrypted session that the video needs; it stays in memory and is
+  never logged or passed on. `usb.ts` ignores devices that are not iPhones or are
   reached over Wi-Fi. With more than one device it could mean, it picks none.
 - `screen-reader.ts` reads the screen from WebDriverAgent. `describe.ts` turns the element
   tree into `describe_screen` text; the contents of password fields are left out.
@@ -111,8 +113,18 @@ backend ──stdout── stream.ts ──same service and cable── WebDrive
   no app, so starting it opens and closes nothing on the phone. `wda.ts` is the HTTP request
   that both use; it never repeats one.
 - `stream.ts` is a process of its own that takes the place of the macOS capture helper and
-  speaks its protocol, so everything behind `LiveCapture` is the same on both. It passes on
-  the newest picture only and cannot send input.
+  speaks its protocol, so everything behind `LiveCapture` is the same on both. It cannot send
+  input. `coredevice/` is what it needs for Apple's own screen service: the tunnel through the
+  cable (`tunnel.ts`), IPv6 TCP and UDP inside it (`net.ts`; no network adapter and no admin
+  rights), RemoteXPC (`xpc.ts`, `remote-xpc.ts`), the streams (`display.ts`, `media.ts`), H.265
+  packets to pictures (`hevc.ts`) and the AAC-ELD sound decoder (`aac-eld.ts`).
+- The browser decodes the H.265 pictures itself (WebCodecs, `packages/web/src/lib/video-player.ts`).
+  Each builds on the one before, so `/ws/screen` never leaves one out without waiting for the next
+  key picture. JPEGs from WebDriverAgent take over when the video is not possible, or when one of
+  the open windows cannot show it.
+- While the iPhone's sound is sent, the iPhone itself is silent. So the stream is asked for only
+  once a window can really play it (after the first click in a browser), and goes to one window.
+  The iPhone can only end all its streams at once: turning the sound off restarts the video.
 - The screen size comes from `/wda/screens`; `/wda/screen` takes 1–2 s on a real iPhone. For
   input, a size read in the last 3 s is used again (`RECENT_STATUS_MS`), and the bridge asks
   only whether the iPhone was turned since; if so, it refuses and nothing is sent.

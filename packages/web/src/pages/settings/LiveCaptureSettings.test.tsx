@@ -74,6 +74,21 @@ describe('live view settings', () => {
     await act(async () => Promise.resolve());
   });
 
+  it('offers the iPhone’s sound only for the USB connection', async () => {
+    const first = render(<SettingsPage section="connection" />);
+    expect(screen.queryByRole('switch', { name: /iPhone’s sound on this computer/ })).toBeNull();
+    await act(async () => Promise.resolve());
+    first.unmount();
+
+    act(() => appStore.setState((s) => ({ status: { ...s.status!, server: { ...s.status!.server, usb: true } } })));
+    render(<SettingsPage section="connection" />);
+    const sound = screen.getByRole('switch', { name: /iPhone’s sound on this computer/ });
+    expect(sound).toBeChecked();
+    await userEvent.click(sound);
+    await userEvent.click(await screen.findByRole('button', { name: /^save/i }));
+    await waitFor(() => expect(puts()).toEqual([{ connection: { screenshot: { ...makeSettings().connection.screenshot, liveSound: false } } }]));
+  });
+
   it('turning it off saves only the screenshot settings and disables the frame rate', async () => {
     render(<SettingsPage section="connection" />);
     await userEvent.click(screen.getByRole('switch', { name: /Live view \(ScreenCaptureKit\)/ }));

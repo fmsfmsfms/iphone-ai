@@ -186,6 +186,7 @@ export const settingsPatchSchema = z
           liveCapture: z.boolean().optional(),
           // Up to 60 is still accepted from older clients; the backend stores at most MAX_LIVE_FPS (15).
           liveFps: z.number().int().min(5).max(60).optional(),
+          liveSound: z.boolean().optional(),
         }),
       })
       .partial(),

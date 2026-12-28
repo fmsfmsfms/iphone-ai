@@ -29,6 +29,9 @@ phone that you did not allow, and so that you can always stop it.
   reading depth left at 1, it opens a session and sets it back. That touches nothing on the iPhone.
 - Typed text is not logged by the bridge, does not appear in its answers or errors, and avoids
   the WebDriverAgent route that writes the first characters to its own log.
+- For the video and the sound, iPhone AI reads this PC's pairing record from Apple's USB service.
+  It contains the key with which the iPhone trusts this PC. It is used in memory for the encrypted
+  session and never stored, logged or sent anywhere. Sound is played, not recorded.
 - Everything stays on this PC and the cable. Only Apple's USB service on `127.0.0.1` is
   contacted, never a network address.
 - **WebDriverAgent itself can control the iPhone and asks for no password.** It is a separate

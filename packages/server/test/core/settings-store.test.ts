@@ -68,7 +68,7 @@ describe('update', () => {
   // It used to be replaced wholesale; it now merges, so a client that still
   // sends only the four polling fields does not silently reset the live keys.
   it('merges a patched screenshot policy over the current one (older clients omit the live keys)', () => {
-    ctx.settings.update({ connection: { screenshot: { ...ctx.settings.get().connection.screenshot, liveCapture: false, liveFps: 12 } } });
+    ctx.settings.update({ connection: { screenshot: { ...ctx.settings.get().connection.screenshot, liveCapture: false, liveFps: 12, liveSound: false } } });
     const next = ctx.settings.update({
       connection: { screenshot: { activeFps: 4, idleFps: 0.5, idleAfterMs: 10000, pauseWhenHidden: false } as never },
     });
@@ -79,6 +79,7 @@ describe('update', () => {
       pauseWhenHidden: false,
       liveCapture: false,
       liveFps: 12,
+      liveSound: false,
     });
     expect(next.connection.target).toBe('iphone');
   });
@@ -199,6 +200,7 @@ describe('persistence', () => {
       pauseWhenHidden: false,
       liveCapture: true,
       liveFps: 15,
+      liveSound: true,
     });
   });
 

@@ -113,7 +113,10 @@ describe('texts under a see-through toolbar (seen in Settings on iOS 27)', () =>
   });
 });
 
-describe('the bridge process', () => {
+// Node itself sometimes crashes here within its first second (0xC0000409; docs/TESTING.md).
+const FLAKY_NODE = { retry: process.platform === 'win32' ? 2 : 0 };
+
+describe('the bridge process', FLAKY_NODE, () => {
   let phone: FakeIPhone;
   let client: Client;
   let transport: StdioClientTransport;
@@ -227,7 +230,7 @@ describe('the bridge process', () => {
   });
 });
 
-describe.runIf(process.platform === 'win32')('the app on Windows', () => {
+describe.runIf(process.platform === 'win32')('the app on Windows', FLAKY_NODE, () => {
   let phone: FakeIPhone;
   let core: CoreContext;
   let mirroir: MirroirManager;

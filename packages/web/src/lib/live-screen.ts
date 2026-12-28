@@ -18,6 +18,10 @@
 //   backoff.
 // - Decodes off the main thread with createImageBitmap. While a decode is
 //   pending, newer frames replace the one waiting (latest wins, never a queue).
+// - Over USB (Windows) the pictures are H.265 video when the browser can play it
+//   (lib/video-player.ts): each builds on the one before, so none is dropped
+//   between two key pictures. The same connection carries the iPhone's sound
+//   (lib/phone-sound.ts) and then stays open without a viewer.
 // - Frames go straight to subscribed canvases (no React render per frame);
 //   React reads a throttled snapshot: the frame shape (size, scale, geometry),
 //   whether frames are flowing (one shown in the last 2 s), client-measured
@@ -27,6 +31,8 @@ import { WS_SCREEN_PATH, type FrameMeta, type WindowGeometry } from '@iphone-ai/
 import { useSyncExternalStore } from 'react';
 
 import { appStore, type StoreState } from '../state/store';
+import { phoneSound, wantsPhoneSound } from './phone-sound';
+import { canPlayVideo, createVideoPlayer, type CreateVideoPlayer, type VideoPlayer } from './video-player';
 import { backoffDelay } from './ws';
 
 /** Live frames count as flowing while one was shown within this window; otherwise polled frames take over. */
@@ -36,6 +42,8 @@ export const STATS_WINDOW_MS = 2000;
 /** How often the React snapshot refreshes its numbers while frames flow. */
 export const STATS_PUBLISH_MS = 500;
 const MAX_HEADER_BYTES = 64 * 1024;
+/** After this many decoder failures in a row the browser gets JPEGs instead of video. */
+const MAX_VIDEO_FAILURES = 3;
 
 // ---------------------------------------------------------------------------
 // Wire format
@@ -44,7 +52,15 @@ const MAX_HEADER_BYTES = 64 * 1024;
 export interface ScreenMessage {
   /** The frame's metadata (`source: 'screencapturekit'`, `receivedAt` set; times are the Mac's clock). */
   meta: FrameMeta;
+  /** The JPEG, or the H.265 data when `video` is set. */
   jpeg: Uint8Array<ArrayBuffer>;
+  video?: { key: boolean; codec: string };
+}
+
+export interface SoundMessage {
+  rate: number;
+  channels: number;
+  samples: Int16Array;
 }
 
 const isFiniteNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
@@ -86,8 +102,8 @@ export function parseFrameHeader(value: unknown): FrameMeta | null {
   };
 }
 
-/** Splits one /ws/screen binary message into its header and JPEG bytes (null when malformed). */
-export function parseScreenMessage(data: unknown): ScreenMessage | null {
+/** Splits one /ws/screen binary message into its header and the bytes after it (null when malformed). */
+function splitMessage(data: unknown): { header: unknown; body: Uint8Array<ArrayBuffer> } | null {
   let buffer: ArrayBuffer;
   let offset = 0;
   let length: number;
@@ -103,7 +119,7 @@ export function parseScreenMessage(data: unknown): ScreenMessage | null {
   }
   if (length < 5) return null;
   const headerLength = new DataView(buffer, offset, 4).getUint32(0, false);
-  // At least one JPEG byte must follow the header.
+  // At least one byte must follow the header.
   if (headerLength === 0 || headerLength > MAX_HEADER_BYTES || 4 + headerLength >= length) return null;
   let json: unknown;
   try {
@@ -111,10 +127,30 @@ export function parseScreenMessage(data: unknown): ScreenMessage | null {
   } catch {
     return null;
   }
-  const meta = parseFrameHeader(json);
+  const start = offset + 4 + headerLength;
+  return { header: json, body: new Uint8Array(buffer, start, offset + length - start) };
+}
+
+/** One picture message (null when it is malformed or something else). */
+export function parseScreenMessage(data: unknown): ScreenMessage | null {
+  const parts = splitMessage(data);
+  return parts && toScreenMessage(parts);
+}
+
+function toScreenMessage({ header, body }: { header: unknown; body: Uint8Array<ArrayBuffer> }): ScreenMessage | null {
+  const meta = parseFrameHeader(header);
   if (!meta) return null;
-  const jpegStart = offset + 4 + headerLength;
-  return { meta, jpeg: new Uint8Array(buffer, jpegStart, offset + length - jpegStart) };
+  const { mimeType, key, codec } = header as Record<string, unknown>;
+  if (mimeType !== 'video/hevc') return { meta, jpeg: body };
+  return typeof codec === 'string' ? { meta: { ...meta, mimeType }, jpeg: body, video: { key: key === true, codec } } : null;
+}
+
+function toSoundMessage({ header, body }: { header: unknown; body: Uint8Array<ArrayBuffer> }): SoundMessage | null {
+  if (typeof header !== 'object' || header === null || (header as Record<string, unknown>)['sound'] !== true) return null;
+  const { rate, channels } = header as Record<string, unknown>;
+  if (!isFiniteNumber(rate) || rate < 8000 || rate > 96000 || (channels !== 1 && channels !== 2)) return null;
+  // A copy: samples must start at an even address.
+  return { rate, channels, samples: new Int16Array(body.slice(0, body.byteLength & ~1).buffer) };
 }
 
 export function screenWsUrl(location: Pick<Location, 'protocol' | 'host'> = window.location): string {
@@ -166,8 +202,10 @@ export function averageWithin(samples: readonly { at: number; value: number }[],
 }
 
 /** Whether a viewer should hold a /ws/screen connection right now. */
-export function shouldConnectLive(state: StoreState, pageVisible: boolean): boolean {
-  if (!pageVisible || state.ui.viewers === 0 || state.boot !== 'ready') return false;
+export function shouldConnectLive(state: StoreState, pageVisible: boolean, soundReady = false): boolean {
+  if (state.boot !== 'ready') return false;
+  // The iPhone's sound goes on playing in the background and on every page.
+  if ((!pageVisible || state.ui.viewers === 0) && !(soundReady && wantsPhoneSound(state))) return false;
   if (state.settings?.connection.screenshot.liveCapture === false) return false;
   if (state.stream?.liveAvailable === false) return false;
   return true;
@@ -240,6 +278,7 @@ export interface SocketLike {
   onclose: ((event: CloseEvent) => void) | null;
   onerror: ((event: Event) => void) | null;
   close(code?: number, reason?: string): void;
+  send?(data: string): void;
 }
 
 export interface LiveScreenDeps {
@@ -248,6 +287,10 @@ export interface LiveScreenDeps {
   now: () => number;
   isPageVisible: () => boolean;
   url: () => string;
+  /** Whether the browser can show H.265; asked once. */
+  canPlayVideo: () => Promise<boolean>;
+  createVideoPlayer: CreateVideoPlayer;
+  sound: Pick<typeof phoneSound, 'onReady' | 'play'>;
 }
 
 /** createImageBitmap where available (off the main thread); an <img> decode otherwise. */
@@ -276,6 +319,9 @@ function defaultDeps(): LiveScreenDeps {
     now: () => Date.now(),
     isPageVisible: () => typeof document === 'undefined' || document.visibilityState === 'visible',
     url: () => screenWsUrl(),
+    canPlayVideo,
+    createVideoPlayer,
+    sound: phoneSound,
   };
 }
 
@@ -319,6 +365,13 @@ export class LiveScreenClient {
   private publishTimer: ReturnType<typeof setTimeout> | null = null;
   private decoding = false;
   private waiting: ScreenMessage | null = null;
+  /** null until the browser has answered; the connection waits for it. */
+  private canPlay: boolean | null = typeof VideoDecoder === 'undefined' ? false : null;
+  private player: VideoPlayer | null = null;
+  private readonly playing = new Map<number, FrameMeta>();
+  private videoFailures = 0;
+  private keyRequestedAt = 0;
+  private soundReady = false;
   private samples: { at: number; value: number }[] = [];
   private lastShown: { seq: number; capturedAt: number; at: number } | null = null;
   private readonly cleanups: (() => void)[] = [];
@@ -342,6 +395,19 @@ export class LiveScreenClient {
       document.addEventListener('visibilitychange', onVisibility);
       this.cleanups.push(() => document.removeEventListener('visibilitychange', onVisibility));
     }
+    this.cleanups.push(
+      this.deps.sound.onReady((ready) => {
+        this.soundReady = ready;
+        if (this.state.socket === 'open') this.send({ sound: ready });
+        this.evaluate();
+      }),
+    );
+    if (this.canPlay === null) {
+      void this.deps.canPlayVideo().then((canPlay) => {
+        this.canPlay = canPlay;
+        this.evaluate();
+      });
+    }
     this.evaluate();
   }
 
@@ -363,6 +429,8 @@ export class LiveScreenClient {
     this.frame = null;
     this.decoding = false;
     this.waiting = null;
+    this.stopVideo();
+    this.videoFailures = 0;
     this.samples = [];
     this.lastShown = null;
     this.state = INITIAL_STATE;
@@ -387,8 +455,20 @@ export class LiveScreenClient {
 
   /** Handles one /ws/screen message (the socket calls this; tests may too). */
   receive(data: unknown): void {
-    const message = parseScreenMessage(data);
+    const parts = splitMessage(data);
+    if (!parts) return;
+    const sound = toSoundMessage(parts);
+    if (sound) {
+      this.deps.sound.play(sound.samples, sound.rate, sound.channels);
+      return;
+    }
+    const message = toScreenMessage(parts);
     if (!message) return;
+    if (message.video) {
+      this.playVideo(message, message.video);
+      return;
+    }
+    this.stopVideo();
     if (this.decoding) {
       // Latest wins: at most one frame waits for the decoder, older ones are dropped.
       this.waiting = message;
@@ -400,7 +480,7 @@ export class LiveScreenClient {
   // --- connection ----------------------------------------------------------
 
   private evaluate(): void {
-    const wanted = this.started && shouldConnectLive(appStore.getState(), this.deps.isPageVisible());
+    const wanted = this.started && this.canPlay !== null && shouldConnectLive(appStore.getState(), this.deps.isPageVisible(), this.soundReady);
     if (wanted) {
       if (!this.socket && !this.reconnectTimer) this.connect();
     } else if (this.socket || this.reconnectTimer) {
@@ -412,7 +492,7 @@ export class LiveScreenClient {
     this.setState({ socket: this.attempts === 0 ? 'connecting' : 'reconnecting' });
     let socket: SocketLike;
     try {
-      socket = this.deps.createSocket(this.deps.url());
+      socket = this.deps.createSocket(`${this.deps.url()}${this.canPlay ? '?video=1' : ''}`);
     } catch {
       this.scheduleReconnect();
       return;
@@ -423,6 +503,7 @@ export class LiveScreenClient {
       if (this.socket !== socket) return;
       this.attempts = 0;
       this.setState({ socket: 'open' });
+      if (this.soundReady) this.send({ sound: true });
     };
     socket.onmessage = (event: MessageEvent) => {
       if (this.socket === socket) this.receive(event.data);
@@ -433,6 +514,7 @@ export class LiveScreenClient {
     socket.onclose = () => {
       if (this.socket !== socket) return;
       this.socket = null;
+      this.stopVideo();
       this.setState({ socket: 'reconnecting' });
       this.scheduleReconnect();
     };
@@ -457,6 +539,7 @@ export class LiveScreenClient {
     this.reconnectTimer = null;
     this.attempts = 0;
     this.waiting = null;
+    this.stopVideo();
     const socket = this.socket;
     this.socket = null;
     if (socket) {
@@ -471,6 +554,58 @@ export class LiveScreenClient {
       }
     }
     this.setState({ socket: 'idle' });
+  }
+
+  private send(message: Record<string, boolean>): void {
+    try {
+      this.socket?.send?.(JSON.stringify(message));
+    } catch {
+      // onclose follows
+    }
+  }
+
+  // --- video ---------------------------------------------------------------
+
+  private playVideo({ meta, jpeg: data }: ScreenMessage, { key, codec }: { key: boolean; codec: string }): void {
+    try {
+      this.player ??= this.deps.createVideoPlayer(
+        (seq, frame) => {
+          const shown = this.playing.get(seq);
+          for (const older of this.playing.keys()) if (older <= seq) this.playing.delete(older);
+          this.videoFailures = 0;
+          if (shown) this.show(shown, { image: frame, width: frame.displayWidth, height: frame.displayHeight, release: () => frame.close() });
+          else frame.close();
+        },
+        () => this.onVideoFailure(),
+      );
+      if (this.player.decode(data, { key, codec, id: meta.seq, width: meta.widthPx, height: meta.heightPx })) this.playing.set(meta.seq, meta);
+      else this.requestKeyPicture();
+    } catch {
+      this.onVideoFailure();
+    }
+  }
+
+  private requestKeyPicture(): void {
+    const now = this.deps.now();
+    if (now - this.keyRequestedAt < 300) return;
+    this.keyRequestedAt = now;
+    this.send({ key: true });
+  }
+
+  private onVideoFailure(): void {
+    this.stopVideo();
+    this.videoFailures += 1;
+    if (this.videoFailures < MAX_VIDEO_FAILURES) return this.requestKeyPicture();
+    // This browser says it can but it cannot: connect again without video.
+    this.canPlay = false;
+    this.disconnect();
+    this.evaluate();
+  }
+
+  private stopVideo(): void {
+    this.player?.close();
+    this.player = null;
+    this.playing.clear();
   }
 
   // --- frames --------------------------------------------------------------
@@ -579,10 +714,14 @@ export class LiveScreenClient {
 
 export const liveScreen = new LiveScreenClient();
 
-/** Starts the live-frame link (idempotent); returns a stop function. */
+/** Starts the live-frame link and the iPhone's sound (idempotent); returns a stop function. */
 export function startLiveScreen(): () => void {
+  const stopSound = phoneSound.start();
   liveScreen.start();
-  return () => liveScreen.stop();
+  return () => {
+    stopSound();
+    liveScreen.stop();
+  };
 }
 
 export function useLiveScreen(): LiveScreenState {

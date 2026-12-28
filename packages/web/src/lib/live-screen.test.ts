@@ -171,7 +171,7 @@ class FakeSocket implements SocketLike {
   open(): void {
     this.onopen?.(new Event('open'));
   }
-  send(data: ArrayBuffer): void {
+  deliver(data: ArrayBuffer): void {
     this.onmessage?.(new MessageEvent('message', { data }));
   }
   drop(): void {
