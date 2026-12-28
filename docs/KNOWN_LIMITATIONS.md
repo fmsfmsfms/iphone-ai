@@ -1,5 +1,16 @@
 # Known Limitations
 
+## Windows (in progress)
+
+- **View only.** No taps, swipes or typing, in any control mode.
+- **Not yet verified with a real iPhone.** The bridge is tested against a simulated one.
+  Open questions for the first real run: speed of screenshots, whether landscape pictures
+  arrive upright, and whether WebDriverAgent is reachable with `USE_IP=127.0.0.1`.
+- **WebDriverAgent has to be installed, signed and started by hand** (SETUP §9).
+- **The live view polls screenshots**; there is no video stream yet.
+- **Texts come from the app in front**, so the status bar and system pop-ups may be missing.
+- Many texts in the UI still speak of the Mac, Mirroir and iPhone Mirroring.
+
 ## Platform (Apple / Mirroir)
 
 - **Live view is fast screenshots, not video.** The bundled `iphone-ai-capture` helper

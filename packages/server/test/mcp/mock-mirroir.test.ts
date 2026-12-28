@@ -12,6 +12,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { pngDimensions } from '../../src/device/png.js';
+import { STOP_NOTIFICATION } from '../../src/mcp/stop-notification.js';
 import { classifyInputError, parseDescribeScreen, parseHealth, parseStatus, parseTargets } from '../../src/mcp/parsers.js';
 import { makeTempDir, MOCK_SERVER, type MockState } from '../helpers/context.js';
 
@@ -350,7 +351,20 @@ describe('process lifecycle', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it('exits 143 on SIGTERM and 130 on SIGINT', async () => {
+  it.runIf(process.platform === 'win32')('exits 143 on the stop notification, even while a tool is running', async () => {
+    const { dir, child, send } = await rawSpawn();
+    writeFileSync(path.join(dir, 'mock-state.json'), '{"timeScale":0,"slowMs":{"status":8000}}');
+    send({ id: 2, method: 'tools/call', params: { name: 'status', arguments: {} } });
+    const started = Date.now();
+    send({ method: STOP_NOTIFICATION });
+    const [code] = (await once(child, 'exit')) as [number | null];
+    expect(code).toBe(143);
+    expect(Date.now() - started).toBeLessThan(4000);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  // Windows cannot deliver these signals to another process.
+  it.skipIf(process.platform === 'win32')('exits 143 on SIGTERM and 130 on SIGINT', async () => {
     for (const [signal, expected] of [
       ['SIGTERM', 143],
       ['SIGINT', 130],

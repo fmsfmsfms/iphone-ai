@@ -1,0 +1,192 @@
+// A simulated iPhone on a USB cable, for the bridge tests (MOCK: proves nothing
+// about a real iPhone). One TCP server plays Apple's USB service, the phone's
+// lockdown service and WebDriverAgent. Written without the bridge's own plist
+// code so that a mistake there is not mirrored here. Every WebDriverAgent
+// request is recorded in `requests`.
+//
+//   node fake-iphone.mjs [port]     run it by hand (then set USBMUXD_SOCKET_ADDRESS)
+
+import http from 'node:http';
+import net from 'node:net';
+import { pathToFileURL } from 'node:url';
+import { crc32, deflateSync } from 'node:zlib';
+
+const plist = (body) =>
+  Buffer.from(
+    `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n${body}\n</plist>\n`,
+  );
+
+function chunk(type, data) {
+  const out = Buffer.alloc(12 + data.length);
+  out.writeUInt32BE(data.length, 0);
+  out.write(type, 4, 'latin1');
+  data.copy(out, 8);
+  out.writeUInt32BE(crc32(out.subarray(4, 8 + data.length)), 8 + data.length);
+  return out;
+}
+
+/** A plain grey PNG; `shade` tells frames apart. */
+export function png(width, height, shade) {
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8;
+  const rows = Buffer.alloc((width + 1) * height, shade);
+  for (let y = 0; y < height; y += 1) rows[y * (width + 1)] = 0;
+  return Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]);
+}
+
+const node = (type, label, rect, extra = {}) => ({
+  type,
+  rawIdentifier: null,
+  name: label,
+  value: null,
+  label,
+  rect: { x: rect[0], y: rect[1], width: rect[2], height: rect[3] },
+  isVisible: '1',
+  ...extra,
+});
+
+/** A sign-in form, with the cases that matter for reading a screen. */
+export const SOURCE = node('Application', 'Shop', [0, 0, 402, 874], {
+  children: [
+    node('Window', null, [0, 0, 402, 874], {
+      children: [
+        node('NavigationBar', 'Account', [0, 62, 402, 44], { children: [node('StaticText', 'Account', [160, 70, 82, 24]), node('Button', null, [350, 66, 36, 36])] }),
+        node('Cell', 'Wi-Fi, Home', [0, 120, 402, 44], { children: [node('StaticText', 'Wi-Fi', [20, 130, 60, 24]), node('StaticText', 'Home', [300, 130, 60, 24])] }),
+        node('Switch', 'Airplane Mode', [0, 170, 402, 44], { value: '1' }),
+        node('TextField', 'Email', [20, 230, 362, 40], { value: 'someone@example.com' }),
+        node('SecureTextField', null, [20, 280, 362, 40], { value: 'hunter2', placeholderValue: 'Your password' }),
+        node('Button', 'Delete account', [20, 340, 362, 44], { children: [node('Image', 'trash', [30, 350, 24, 24])] }),
+        node('StaticText', 'He said "hi"\nand left', [20, 400, 200, 40]),
+        node('StaticText', 'مرحبا', [300, 400, 80, 24]),
+        node('Button', 'Hidden', [20, 500, 100, 40], { isVisible: '0' }),
+        node('StaticText', 'Below the fold', [20, 900, 100, 40]),
+      ],
+    }),
+  ],
+});
+
+export async function startFakeIPhone(options = {}) {
+  const state = {
+    devices: [{ id: 7, udid: '00008140-0000000000000001', productType: 'iPhone17,1' }],
+    wda: true, // false: nothing listens on the phone; 'silent': accepts and never answers
+    size: { width: 402, height: 874 },
+    orientation: 'PORTRAIT',
+    source: SOURCE,
+    /** Shades of the next screenshots; the last one repeats. */
+    frames: [40],
+    screenshot: null, // overrides the image (Buffer)
+    error: null, // WebDriverAgent error message for every request
+    ...options,
+  };
+  const requests = [];
+  /** Ports the bridge connected to on the phone. */
+  const ports = [];
+
+  const wda = http.createServer((req, res) => {
+    requests.push(`${req.method} ${req.url}`);
+    if (state.wda === 'silent') return;
+    const path = req.url.split('?')[0];
+    const reply = (status, value) => {
+      res.writeHead(status, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ value, sessionId: null }));
+    };
+    if (state.error) return reply(500, { error: 'unknown error', message: state.error });
+    if (req.method !== 'GET') return reply(405, { error: 'unknown method', message: 'the simulated phone only reads' });
+    if (path === '/wda/screen') return reply(200, { screenSize: state.size, statusBarSize: { width: 402, height: 62 }, scale: 3 });
+    if (path === '/orientation') return reply(200, state.orientation);
+    if (path === '/source') return reply(200, state.source);
+    if (path === '/screenshot') {
+      const shade = state.frames.length > 1 ? state.frames.shift() : state.frames[0];
+      const { width, height } = state.size;
+      return reply(200, (state.screenshot ?? png(width, height, shade)).toString('base64').replace(/(.{76})/g, '$1\r\n'));
+    }
+    return reply(404, { error: 'unknown command', message: 'Unhandled endpoint' });
+  });
+
+  const sockets = new Set();
+  const server = net.createServer((socket) => {
+    sockets.add(socket);
+    socket.on('close', () => sockets.delete(socket));
+    socket.on('error', () => undefined);
+    let buffered = Buffer.alloc(0);
+    const send = (body) => {
+      const xml = plist(body);
+      const head = Buffer.alloc(16);
+      head.writeUInt32LE(16 + xml.length, 0);
+      head.writeUInt32LE(1, 4);
+      head.writeUInt32LE(8, 8);
+      head.writeUInt32LE(1, 12);
+      // In two pieces: a reader must not rely on one packet per message.
+      socket.write(head.subarray(0, 10));
+      setTimeout(() => socket.write(Buffer.concat([head.subarray(10), xml])), 1);
+    };
+    const result = (n) => send(`<dict>\n\t<key>MessageType</key>\n\t<string>Result</string>\n\t<key>Number</key>\n\t<integer>${n}</integer>\n</dict>`);
+    const onData = (data) => {
+      buffered = Buffer.concat([buffered, data]);
+      if (buffered.length < 16 || buffered.length < buffered.readUInt32LE(0)) return;
+      const request = buffered.toString('utf8', 16, buffered.readUInt32LE(0));
+      buffered = buffered.subarray(buffered.readUInt32LE(0));
+      const field = (key) => new RegExp(`<key>${key}</key>\\s*<\\w+>([^<]*)<`).exec(request)?.[1];
+      if (field('MessageType') === 'ListDevices') {
+        const devices = state.devices.map(
+          (d) =>
+            `<dict><key>DeviceID</key><integer>${d.id}</integer><key>MessageType</key><string>Attached</string><key>Properties</key><dict>` +
+            `<key>ConnectionType</key><string>${d.connection ?? 'USB'}</string><key>DeviceID</key><integer>${d.id}</integer>` +
+            `<key>SerialNumber</key><string>${d.udid}</string></dict></dict>`,
+        );
+        send(devices.length ? `<dict><key>DeviceList</key><array>${devices.join('')}</array></dict>` : '<dict><key>DeviceList</key><array/></dict>');
+        return;
+      }
+      if (field('MessageType') !== 'Connect') return result(1);
+      const device = state.devices.find((d) => d.id === Number(field('DeviceID')));
+      const swapped = Number(field('PortNumber'));
+      const port = ((swapped & 0xff) << 8) | (swapped >> 8);
+      ports.push(port);
+      if (!device) return result(2);
+      if (port === 62078) {
+        socket.off('data', onData);
+        result(0);
+        if (!device.silent) socket.on('data', () => lockdown(socket, device));
+        return;
+      }
+      if (port !== 8100 || state.wda === false) return result(3);
+      socket.off('data', onData);
+      result(0);
+      wda.emit('connection', socket);
+    };
+    socket.on('data', onData);
+  });
+
+  function lockdown(socket, device) {
+    const xml = plist(
+      `<dict><key>Request</key><string>GetValue</string><key>Value</key><dict>` +
+        `<key>DeviceName</key><string>Sam &amp; Kim’s iPhone</string><key>PasswordProtected</key><true/><key>UniqueChipID</key><integer>123</integer>` +
+        `<key>ProductType</key><string>${device.productType}</string><key>ProductVersion</key><string>26.1</string></dict></dict>`,
+    );
+    const head = Buffer.alloc(4);
+    head.writeUInt32BE(xml.length);
+    socket.write(Buffer.concat([head, xml]));
+  }
+
+  await new Promise((resolve) => server.listen(options.port ?? 0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  return {
+    state,
+    requests,
+    ports,
+    port,
+    address: `127.0.0.1:${port}`,
+    close: () =>
+      new Promise((resolve) => {
+        for (const socket of sockets) socket.destroy();
+        server.close(resolve);
+      }),
+  };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const phone = await startFakeIPhone({ port: Number(process.argv[2] ?? 0) });
+  console.log(`SIMULATED iPhone (not a real one): USBMUXD_SOCKET_ADDRESS=${phone.address}`);
+}

@@ -1,5 +1,5 @@
-// downscaleForModel: screenshots for the model are resized with macOS sips and
-// re-encoded as JPEG; any failure falls back to the original PNG.
+// downscaleForModel: screenshots for the model are resized with macOS sips or
+// Windows' System.Drawing and re-encoded as JPEG; any failure falls back to the original PNG.
 
 import { readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -54,7 +54,7 @@ function png(width: number, height: number): string {
 // Each test gets its own temp root: other test workers downscale screenshots in the shared temp directory at the same time.
 const tempEntries = (root: string) => readdirSync(root).filter((n) => n.startsWith('iphone-ai-img-')).length;
 
-describe.runIf(process.platform === 'darwin')('downscaleForModel (macOS sips)', () => {
+describe.runIf(process.platform === 'darwin' || process.platform === 'win32')('downscaleForModel (macOS sips, Windows System.Drawing)', () => {
   it('resizes a full-size screenshot to at most 1400 px and re-encodes it as JPEG', async () => {
     const tempRoot = makeTempDir();
     const out = await downscaleForModel(png(820, 1796), { tempRoot });
@@ -73,7 +73,17 @@ describe.runIf(process.platform === 'darwin')('downscaleForModel (macOS sips)', 
 });
 
 describe('downscaleForModel fallbacks', () => {
-  it('returns the original PNG when sips fails or is missing', async () => {
+  it.runIf(process.platform === 'win32')('returns the original PNG when Windows cannot convert it in time or at all', async () => {
+    const original = png(300, 600);
+    expect(await downscaleForModel(original, { timeoutMs: 1 })).toEqual({ data: original, mimeType: 'image/png', width: 300, height: 600 });
+    // Readable dimensions, but an impossible bit depth.
+    const bytes = Buffer.from(original, 'base64');
+    bytes[24] = 99;
+    const damaged = bytes.toString('base64');
+    expect(await downscaleForModel(damaged)).toMatchObject({ data: damaged, mimeType: 'image/png' });
+  });
+
+  it.skipIf(process.platform === 'win32')('returns the original PNG when sips fails or is missing', async () => {
     const original = png(820, 1796);
     const dir = makeTempDir();
     const failing = path.join(dir, 'sips');

@@ -134,7 +134,7 @@ describe('AI task loop (scripted model × mock Mirroir)', () => {
       await h.device.emergencyStop('test', 'user');
       const done = await waitForTask(h, task.id);
       expect(done.status).toBe('stopped');
-      expect(h.calls().some((c) => c.signal === 'SIGTERM')).toBe(true);
+      expect(h.calls().some((c) => (process.platform === 'win32' ? c.event === 'stop' : c.signal === 'SIGTERM'))).toBe(true);
       expect(h.device.isStopLatched).toBe(true);
       h.device.rearm('user');
       await waitFor(() => h.mirroir.isReady(), 20000);

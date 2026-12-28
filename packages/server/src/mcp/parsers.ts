@@ -274,6 +274,8 @@ export function parseHealth(text: string): { ok: boolean; items: HealthCheckItem
 }
 
 function healthName(detail: string): string {
+  if (/WebDriverAgent/.test(detail)) return 'Screen helper on the iPhone';
+  if (/by USB|USB service|USB cable/.test(detail)) return 'iPhone over USB';
   if (/process/i.test(detail)) return 'iPhone Mirroring process';
   if (/connected|paused|no window|not running/i.test(detail)) return 'Mirroring session';
   if (/screen capture/i.test(detail)) return 'Screen capture';

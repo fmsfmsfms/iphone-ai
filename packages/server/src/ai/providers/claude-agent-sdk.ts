@@ -25,6 +25,7 @@ import {
 import { APP_VERSION, type ProviderConfig, type ProviderTestResult } from '@iphone-ai/shared';
 import type { ZodRawShape } from 'zod';
 
+import { isWindows, pickEnv, WINDOWS_BASE_ENV, windowsSystemPath } from '../../core/windows.js';
 import { ProviderError, type LoopProvider, type LoopRequest, type ModelContent } from '../types.js';
 
 const SERVER_NAME = 'iphone';
@@ -46,7 +47,7 @@ export function resolveClaudeCodeBinary(): string | null {
     const require = createRequire(import.meta.url);
     const sdkEntry = require.resolve('@anthropic-ai/claude-agent-sdk');
     const sdkRequire = createRequire(sdkEntry);
-    const bin = sdkRequire.resolve(`@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}/claude`);
+    const bin = sdkRequire.resolve(`@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}/claude${isWindows ? '.exe' : ''}`);
     return existsSync(bin) ? bin : null;
   } catch {
     return null;
@@ -56,12 +57,7 @@ export function resolveClaudeCodeBinary(): string | null {
 /** Minimal environment for the Claude Code CLI (Options.env replaces the whole environment). */
 function cliEnv(apiKey: string | null): Record<string, string> {
   const env: Record<string, string> = {
-    PATH: '/usr/bin:/bin:/usr/sbin:/sbin',
-    HOME: process.env.HOME ?? '',
-    USER: process.env.USER ?? '',
-    LOGNAME: process.env.LOGNAME ?? process.env.USER ?? '',
-    TMPDIR: process.env.TMPDIR ?? '/tmp',
-    LANG: process.env.LANG ?? 'en_US.UTF-8',
+    ...(isWindows ? windowsCliEnv() : macCliEnv()),
     CLAUDE_AGENT_SDK_CLIENT_APP: `iphone-ai/${APP_VERSION}`,
     DISABLE_AUTOUPDATER: '1',
   };
@@ -69,9 +65,27 @@ function cliEnv(apiKey: string | null): Record<string, string> {
   return env;
 }
 
+function macCliEnv(): Record<string, string> {
+  return {
+    PATH: '/usr/bin:/bin:/usr/sbin:/sbin',
+    HOME: process.env.HOME ?? '',
+    USER: process.env.USER ?? '',
+    LOGNAME: process.env.LOGNAME ?? process.env.USER ?? '',
+    TMPDIR: process.env.TMPDIR ?? '/tmp',
+    LANG: process.env.LANG ?? 'en_US.UTF-8',
+  };
+}
+
+function windowsCliEnv(): Record<string, string> {
+  return {
+    ...pickEnv([...WINDOWS_BASE_ENV, 'ComSpec', 'PATHEXT', 'ProgramFiles', 'CLAUDE_CODE_GIT_BASH_PATH']),
+    PATH: windowsSystemPath(),
+  };
+}
+
 export async function claudeCodeAuthStatus(binary: string, apiKey: string | null): Promise<ClaudeCodeAuthStatus> {
   return new Promise((resolve, reject) => {
-    execFile(binary, ['auth', 'status', '--json'], { env: cliEnv(apiKey), timeout: 20000 }, (err, stdout) => {
+    execFile(binary, ['auth', 'status', '--json'], { env: cliEnv(apiKey), timeout: 20000, windowsHide: true }, (err, stdout) => {
       if (err && !stdout) {
         reject(err);
         return;

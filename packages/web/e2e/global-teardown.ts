@@ -22,6 +22,10 @@ function groupAlive(pid: number): boolean {
 }
 
 async function stopGroup(pid: number, graceMs: number): Promise<void> {
+  if (process.platform === 'win32') {
+    if (pid && alive(pid)) killGroup(pid, 'SIGKILL');
+    return;
+  }
   if (!pid || !groupAlive(pid)) return;
   // The group leader (tsx) forwards SIGTERM to the backend, which shuts Mirroir down cleanly.
   try {
@@ -49,6 +53,8 @@ function alive(pid: number): boolean {
 
 /** Mock Mirroir instances this run started (pids from their start lines) that are somehow still running. */
 async function stopStrayMocks(workspace: string): Promise<void> {
+  // Windows: taskkill already ended the whole tree, and an orphaned mock exits when its stdin closes.
+  if (process.platform === 'win32') return;
   const callsFile = path.join(workspace, 'mock-calls.jsonl');
   if (!existsSync(callsFile)) return;
   const pids = readFileSync(callsFile, 'utf8')
@@ -82,6 +88,6 @@ export default async function globalTeardown(): Promise<void> {
   if (process.env.E2E_KEEP_DATA === '1') {
     process.stdout.write(`E2E run data kept in ${state.runDir} (backend log: ${state.backendLog})\n`);
   } else {
-    rmSync(state.runDir, { recursive: true, force: true });
+    rmSync(state.runDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
 }

@@ -11,6 +11,7 @@ import { useState } from 'react';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { KbdHint } from '../components/KbdHint';
 import { RelativeTime } from '../components/RelativeTime';
+import { isMac } from '../lib/hotkeys';
 import { useI18n } from '../lib/i18n';
 import { engageStop, rearmControl, useCanControl, useStopState } from '../state/store';
 
@@ -40,7 +41,7 @@ export function StopControl({ compact }: { compact?: boolean }) {
       <Tooltip delay={300}>
         <Button
           aria-label={t('stop.button')}
-          aria-keyshortcuts="Meta+Period"
+          aria-keyshortcuts={isMac ? 'Meta+Period' : 'Control+Period'}
           onPress={() => void press()}
           isPending={pending}
           className={['stop-button h-9 shrink-0 rounded-full font-semibold tracking-wide', padding].join(' ')}

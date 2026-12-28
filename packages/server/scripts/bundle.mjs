@@ -2,6 +2,8 @@
 // Bundles the backend into one ESM file for the desktop app:
 //   packages/server/src/main.ts -> packages/server/dist/server.mjs (+ .map)
 //
+// On Windows also src/bridge/main.ts -> dist/iphone-bridge.mjs, the USB bridge.
+//
 //   node packages/server/scripts/bundle.mjs [entry.ts] [--out <file.mjs>]
 //
 // Every dependency is inlined (the app ships no node_modules). The banner
@@ -50,7 +52,14 @@ function formatBytes(bytes) {
 }
 
 async function main() {
-  const { entry, outfile } = parseArgs(process.argv.slice(2));
+  const args = process.argv.slice(2);
+  await bundle(parseArgs(args));
+  if (args.length === 0 && process.platform === 'win32') {
+    await bundle({ entry: path.join(serverDir, 'src', 'bridge', 'main.ts'), outfile: path.join(serverDir, 'dist', 'iphone-bridge.mjs') });
+  }
+}
+
+async function bundle({ entry, outfile }) {
   if (!existsSync(entry)) {
     throw new Error(`entry not found: ${entry}`);
   }

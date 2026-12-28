@@ -4,7 +4,8 @@
 //
 //   pnpm --filter @iphone-ai/web build && cd packages/web && npx playwright test
 //
-// E2E_KEEP_DATA=1 keeps the temp data directory and backend log after the run.
+// E2E_BROWSER_CHANNEL=chrome (or msedge) uses the installed browser instead of
+// Playwright's own Chromium. E2E_KEEP_DATA=1 keeps the temp data directory and backend log after the run.
 
 import { execFileSync } from 'node:child_process';
 
@@ -42,6 +43,7 @@ export default defineConfig({
     baseURL: `http://127.0.0.1:${process.env.E2E_BACKEND_PORT}`,
     trace: 'retain-on-failure',
     browserName: 'chromium',
+    channel: process.env.E2E_BROWSER_CHANNEL || undefined,
     headless: true,
     // Wide enough for the full status-bar labels ("MCP ready", "Mirroring connected").
     viewport: { width: 1600, height: 1000 },

@@ -43,6 +43,7 @@ import type { EventHub } from '../core/events.js';
 import { newId } from '../core/ids.js';
 import type { Logger } from '../core/logger.js';
 import { redactToolArgs } from '../core/redact.js';
+import { isWindows } from '../core/windows.js';
 import type { SettingsStore } from '../core/settings-store.js';
 import { McpUnavailableError, type MirroirManager, type ToolCallOutcome } from '../mcp/mirroir-manager.js';
 import { buildPermissionFile } from '../mcp/workspace.js';
@@ -139,6 +140,8 @@ export interface ActionContext {
 const TASK_CANCELLED_MESSAGE = 'The task was cancelled before this action ran.';
 const LEASE_PAUSED_MESSAGE = 'The task was paused before this action ran; it was not executed.';
 
+const USB_VIEW_ONLY_MESSAGE = 'The USB connection on Windows is view only: iPhone AI cannot tap or type on this iPhone yet.';
+
 const POINTER_KINDS = new Set(['tap', 'double_tap', 'long_press', 'swipe', 'drag']);
 /** Max wait for the screen to settle before an AI observation (Mirroir screenshot settle_ms). */
 export const DESCRIBE_SETTLE_MS = 700;
@@ -178,7 +181,8 @@ export class DeviceController extends EventEmitter {
     log: Logger,
     /**
      * Permissions to assume when `mirroir doctor` is unavailable — ONLY for the
-     * mock Mirroir server used in tests/CI (never set for the real binary).
+     * mock Mirroir server used in tests/CI and for the Windows USB bridge, which
+     * needs no macOS permissions (never set for the real binary).
      */
     private readonly assumedPermissions: Omit<MacPermissions, 'checkedAt'> | null = null,
     /** iPhone AI's own swipe (input-helper.ts); swipes use Mirroir when null or unavailable. */
@@ -345,12 +349,13 @@ export class DeviceController extends EventEmitter {
       unknown: 'iPhone Mirroring status is unknown.',
     };
     if (from === 'unknown' && to === 'not_running') return;
+    const usb = this.mirroir.usesUsbBridge;
     this.activity.record({
       category: 'connection',
       type: `mirroring.${to}`,
       actor: 'system',
       severity: to === 'connected' ? 'info' : 'warning',
-      summary: summaries[to],
+      summary: usb ? (to === 'connected' ? 'The iPhone is connected by USB (view only).' : `The iPhone screen is not available: ${this.mirroring.rawStatus || to}`) : summaries[to],
     });
     if (to === 'connected' && this.permissions.screenRecording !== 'granted') {
       void this.refreshPermissions().catch(() => undefined);
@@ -564,7 +569,9 @@ export class DeviceController extends EventEmitter {
           note: glideStopped
             ? 'The swipe from iPhone AI’s input helper was ended (it lifts the gesture). Input already delivered to macOS cannot be undone.'
             : inFlight
-              ? 'Mirroir was terminated with SIGTERM to release held input. Input already delivered to macOS cannot be undone.'
+              ? isWindows
+                ? 'The iPhone bridge was told to stop and release held input. Input already delivered to the iPhone cannot be undone.'
+                : 'Mirroir was terminated with SIGTERM to release held input. Input already delivered to macOS cannot be undone.'
               : 'No input was executing.',
         },
       });
@@ -588,6 +595,8 @@ export class DeviceController extends EventEmitter {
   // ───────────────────────────── actions ─────────────────────────────
 
   async perform(action: DeviceAction, ctx: ActionContext): Promise<ActionResult> {
+    // The bridge has no input tools either; this refuses before anything is queued.
+    if (this.mirroir.usesUsbBridge) throw new DeviceError(USB_VIEW_ONLY_MESSAGE, 'not_authorized', 403);
     this.assertAuthorized(action, ctx);
     const tool = ACTION_TOOL[action.kind];
     const label = `${ctx.actor}:${tool}`;
@@ -880,7 +889,10 @@ export class DeviceController extends EventEmitter {
       throw new DeviceError('iPhone Mirroring is paused. Lock your iPhone and keep it nearby, then click Resume.', 'paused');
     }
     if (state !== 'connected' && state !== 'paused') {
-      throw new DeviceError('iPhone Mirroring is not connected.', 'not_connected');
+      throw new DeviceError(
+        this.mirroir.usesUsbBridge ? `The iPhone screen is not available (${this.mirroring.rawStatus || state}).` : 'iPhone Mirroring is not connected.',
+        'not_connected',
+      );
     }
   }
 
@@ -968,13 +980,14 @@ export class DeviceController extends EventEmitter {
   /** Brings iPhone AI back to the front after an input tool activated iPhone Mirroring (desktop app only). */
   refocusApp(): void {
     const bundleId = process.env.IPHONE_AI_BUNDLE_ID;
-    if (!bundleId) return;
+    if (!bundleId || isWindows) return;
     const child = spawn('/usr/bin/open', ['-b', bundleId], { stdio: 'ignore', detached: false });
     child.on('error', () => undefined);
   }
 
   /** Opens Apple's iPhone Mirroring app (user request; launching it is not device input). */
   openMirroringApp(): Promise<boolean> {
+    if (isWindows) return Promise.resolve(false); // iPhone Mirroring exists only on macOS
     return new Promise((resolve) => {
       const child = spawn('/usr/bin/open', ['-a', 'iPhone Mirroring'], { stdio: 'ignore' });
       child.on('error', () => resolve(false));

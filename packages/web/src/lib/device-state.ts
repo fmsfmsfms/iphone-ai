@@ -47,6 +47,12 @@ export function liveErrorText(error: string, t: (key: string) => string): string
   return error === LIVE_CONFLICT_ERROR ? t('viewer.liveConflict') : error;
 }
 
+/** Windows: what the USB bridge says is missing. "Not running — no iPhone is …" → "No iPhone is …" */
+export function usbReason(rawStatus: string): string {
+  const reason = rawStatus.replace(/^[^—]*—\s*/, '');
+  return reason.charAt(0).toUpperCase() + reason.slice(1);
+}
+
 export function mirroringChip(state: MirroringState | undefined): ChipInfo {
   switch (state) {
     case 'connected':

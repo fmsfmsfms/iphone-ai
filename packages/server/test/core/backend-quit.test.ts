@@ -5,6 +5,9 @@
 // lands while shutdown() awaits the capture helper; mock mode has no helper,
 // so the second test opens that window by signalling Mirroir first. Mock
 // Mirroir only; HOME and the data directory are throw-away temp directories.
+//
+// Windows has no process groups or SIGTERM: there the desktop app closes the
+// backend's stdin, and the backend tells the bridge to stop.
 
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -16,9 +19,11 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { ActivityLog } from '../../src/core/activity-log.js';
 import { EventHub } from '../../src/core/events.js';
 import { resolveAppPaths } from '../../src/core/paths.js';
+import { pickEnv, WINDOWS_BASE_ENV } from '../../src/core/windows.js';
 import { Database } from '../../src/db/database.js';
-import { makeTempDir, MOCK_SERVER, sleep, waitFor, type MockLogEntry } from '../helpers/context.js';
+import { makeTempDir, MOCK_SERVER, sleep, waitFor, wasTerminated, type MockLogEntry } from '../helpers/context.js';
 
+const isWindows = process.platform === 'win32';
 const SERVER_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
 interface Backend {
@@ -35,13 +40,14 @@ let running: ChildProcess | null = null;
 afterEach(() => {
   if (running?.pid && running.exitCode === null && running.signalCode === null) {
     try {
-      process.kill(-running.pid, 'SIGKILL');
+      if (isWindows) running.kill('SIGKILL');
+      else process.kill(-running.pid, 'SIGKILL');
     } catch {
       // already gone
     }
   }
   running = null;
-  if (runDir) rmSync(runDir, { recursive: true, force: true });
+  if (runDir) rmSync(runDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   runDir = null;
 });
 
@@ -68,13 +74,14 @@ async function startBackend(): Promise<Backend> {
     IPHONE_AI_PORT: '0',
     IPHONE_AI_SECRETS: 'memory',
     IPHONE_AI_LOG_FILE: logFile,
+    ...(isWindows ? { ...pickEnv(WINDOWS_BASE_ENV), USERPROFILE: home, IPHONE_AI_BUNDLE_ID: 'test.iphone-ai' } : {}),
   };
   // One Node process in its own process group, like the packaged app.
   const child = spawn(process.execPath, ['--import', 'tsx', 'src/main.ts'], {
     cwd: SERVER_DIR,
     env,
-    detached: true,
-    stdio: ['ignore', 'pipe', 'pipe'],
+    detached: !isWindows,
+    stdio: [isWindows ? 'pipe' : 'ignore', 'pipe', 'pipe'],
   });
   running = child;
   let out = '';
@@ -88,12 +95,21 @@ async function startBackend(): Promise<Backend> {
   return { child, dataDir, workspace, logFile, stdout: () => out };
 }
 
-function mockPid(backend: Backend): number {
-  const entries = readText(path.join(backend.workspace, 'mock-calls.jsonl'))
+/** Quits the backend the way the desktop app does on this platform. */
+function quitApp(backend: Backend): void {
+  if (isWindows) backend.child.stdin!.end();
+  else process.kill(-backend.child.pid!, 'SIGTERM');
+}
+
+function mockLog(backend: Backend): MockLogEntry[] {
+  return readText(path.join(backend.workspace, 'mock-calls.jsonl'))
     .split('\n')
     .filter((line) => line.trim())
     .map((line) => JSON.parse(line) as MockLogEntry);
-  const pid = entries.find((e) => e.event === 'start')?.pid;
+}
+
+function mockPid(backend: Backend): number {
+  const pid = mockLog(backend).find((e) => e.event === 'start')?.pid;
   if (!pid) throw new Error('mock Mirroir pid not logged');
   return pid;
 }
@@ -113,10 +129,11 @@ function activityTypes(dataDir: string): string[] {
 }
 
 describe('quitting the desktop app', () => {
-  it('a process-group SIGTERM ends the session without a Mirroir crash row', async () => {
+  it('ends the session without a Mirroir crash row, and Mirroir releases held input', async () => {
     const backend = await startBackend();
-    process.kill(-backend.child.pid!, 'SIGTERM');
+    quitApp(backend);
     expect(await waitForExit(backend.child), backend.stdout()).toBe(0);
+    expect(mockLog(backend).some(wasTerminated)).toBe(true);
 
     const types = activityTypes(backend.dataDir);
     expect(types).toContain('mcp.started');
@@ -124,12 +141,13 @@ describe('quitting the desktop app', () => {
     expect(types).not.toContain('mcp.exited');
   });
 
-  it('Mirroir exiting a moment before the backend handles its SIGTERM is not a crash either', async () => {
+  it('Mirroir exiting a moment before the backend handles the quit is not a crash either', async () => {
     const backend = await startBackend();
     process.kill(mockPid(backend), 'SIGTERM'); // Mirroir handles the group SIGTERM first…
-    await waitFor(() => readText(path.join(backend.workspace, 'mock-calls.jsonl')).includes('"signal":"SIGTERM"'));
+    // Windows ends the mock on the spot, without a log line.
+    if (!isWindows) await waitFor(() => mockLog(backend).some(wasTerminated));
     await sleep(150); // …and the backend sees the exit before its own signal.
-    process.kill(-backend.child.pid!, 'SIGTERM');
+    quitApp(backend);
     expect(await waitForExit(backend.child), backend.stdout()).toBe(0);
 
     const types = activityTypes(backend.dataDir);

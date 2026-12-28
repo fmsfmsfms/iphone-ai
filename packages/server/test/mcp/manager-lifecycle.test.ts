@@ -3,7 +3,7 @@
 // cannot be written and exits during app shutdown. Mock Mirroir and
 // throw-away stub servers only.
 
-import { chmodSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
@@ -161,8 +161,14 @@ rl.on('line', (line) => {
     // Make sure the directory exists, then make it read-only.
     await c.mirroir.start();
     await c.mirroir.stop();
-    chmodSync(configDir, 0o500);
-    restoreModes.push(() => chmodSync(configDir, 0o700));
+    if (process.platform === 'win32') {
+      // Windows ignores the mode: a folder where the file belongs blocks the write instead.
+      rmSync(c.paths.mirroirPermissionsFile);
+      mkdirSync(c.paths.mirroirPermissionsFile);
+    } else {
+      chmodSync(configDir, 0o500);
+      restoreModes.push(() => chmodSync(configDir, 0o700));
+    }
 
     await expect(c.mirroir.start()).resolves.toBeUndefined();
     expect(c.mirroir.info().state).toBe('crashed');

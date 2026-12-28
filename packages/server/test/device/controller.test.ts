@@ -9,7 +9,7 @@ import type { Logger } from '../../src/core/logger.js';
 import { DeviceController, DeviceError, type ActionContext } from '../../src/device/device-controller.js';
 import { pngDimensions } from '../../src/device/png.js';
 import { parseHealth } from '../../src/mcp/parsers.js';
-import { createDeviceContext, MOCK_PERMISSIONS, waitFor, type DeviceContext, type DeviceOptions } from '../helpers/context.js';
+import { createDeviceContext, MOCK_PERMISSIONS, waitFor, wasTerminated, type DeviceContext, type DeviceOptions } from '../helpers/context.js';
 
 const ALLOW: PolicyDecision = { verdict: 'allow', risk: 'low', reasons: [], rules: [] };
 const NEEDS_APPROVAL: PolicyDecision = { verdict: 'require_approval', risk: 'high', reasons: ['"Send" matches "send"'], rules: ['sensitive.messaging'] };
@@ -312,7 +312,7 @@ describe('emergency stop', () => {
     expect(lease.signal.aborted).toBe(true);
     expect((await queued).code).toBe('stop_latched');
     expect(['mcp_unavailable', 'tool_failed']).toContain((await inFlight).code);
-    await waitFor(() => c.readMockLog().some((e) => e.signal === 'SIGTERM'), { message: 'mock never saw SIGTERM' });
+    await waitFor(() => c.readMockLog().some(wasTerminated), { message: 'mock never saw the stop' });
     expect(c.calledTools()).not.toContain('press_home');
 
     expect(c.device.getStatus()).toMatchObject({ stopLatched: true, stopReason: 'User pressed STOP', controlOwner: 'none' });
@@ -336,7 +336,7 @@ describe('emergency stop', () => {
     await c.device.emergencyStop('Pause everything', 'user');
     expect(c.device.isStopLatched).toBe(true);
     expect(c.mirroir.info().pid).toBe(pid);
-    expect(c.readMockLog().some((e) => e.signal)).toBe(false);
+    expect(c.readMockLog().some((e) => e.signal || e.event === 'stop')).toBe(false);
     expect((await rejection(c.device.perform({ kind: 'press_home' }, user()))).code).toBe('stop_latched');
 
     c.device.rearm('user');

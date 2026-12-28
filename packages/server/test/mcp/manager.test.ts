@@ -9,7 +9,7 @@ import { McpTimeoutError, McpUnavailableError } from '../../src/mcp/mirroir-mana
 import { isPermissionDenial, parseDescribeScreen, parseStatus } from '../../src/mcp/parsers.js';
 import { MANUAL_TOOLS, READONLY_TOOLS } from '../../src/mcp/workspace.js';
 import { base64PngDimensions } from '../../src/device/png.js';
-import { createDeviceContext, waitFor, type DeviceContext } from '../helpers/context.js';
+import { createDeviceContext, waitFor, wasTerminated, type DeviceContext } from '../helpers/context.js';
 
 let ctx: DeviceContext | null = null;
 
@@ -145,18 +145,18 @@ describe('MirroirManager with the mock server', () => {
     expect((await ctx.mirroir.call('get_orientation')).text).toBe('Orientation: portrait (window: 410x898)');
   });
 
-  it('terminate() sends SIGTERM (Mirroir releases held input) and stops', async () => {
+  it('terminate() sends SIGTERM (Windows: the stop notification) so held input is released, and stops', async () => {
     ctx = await createDeviceContext();
     await ctx.mirroir.terminate('test stop');
     expect(ctx.mirroir.info()).toMatchObject({ state: 'stopped', lastError: 'test stop', pid: null, tools: [] });
-    await waitFor(() => ctx!.readMockLog().some((e) => e.signal === 'SIGTERM'), { message: 'mock never saw SIGTERM' });
+    await waitFor(() => ctx!.readMockLog().some(wasTerminated), { message: 'mock never saw the stop' });
     await expect(ctx.mirroir.call('status')).rejects.toBeInstanceOf(McpUnavailableError);
 
     await ctx.mirroir.start();
     expect(ctx.mirroir.isReady()).toBe(true);
   });
 
-  it('terminate() lets a slow SIGTERM release finish before closing stdin', async () => {
+  it.skipIf(process.platform === 'win32')('terminate() lets a slow SIGTERM release finish before closing stdin', async () => {
     // A stdin EOF sent while Mirroir is still releasing would end it through
     // the stdin path instead of the signal path.
     ctx = await createDeviceContext({ mockState: { signalReleaseMs: 300 } });
@@ -171,7 +171,7 @@ describe('MirroirManager with the mock server', () => {
     await ctx.mirroir.stop();
     expect(ctx.mirroir.info().state).toBe('stopped');
     await waitFor(() => ctx!.readMockLog().some((e) => e.event === 'exit'));
-    expect(ctx.readMockLog().some((e) => e.signal)).toBe(false);
+    expect(ctx.readMockLog().some((e) => e.signal || e.event === 'stop')).toBe(false);
   });
 
   it('times out a wedged call, terminates Mirroir and restarts it', async () => {
@@ -180,7 +180,7 @@ describe('MirroirManager with the mock server', () => {
     const started = Date.now();
     await expect(ctx.mirroir.call('status', {}, { timeoutMs: 300 })).rejects.toBeInstanceOf(McpTimeoutError);
     expect(Date.now() - started).toBeLessThan(4000);
-    await waitFor(() => ctx!.readMockLog().some((e) => e.signal === 'SIGTERM'), { message: 'no SIGTERM after timeout' });
+    await waitFor(() => ctx!.readMockLog().some(wasTerminated), { message: 'no stop after timeout' });
 
     ctx.writeMockState({ slowMs: {} });
     await waitFor(() => ctx!.mirroir.isReady(), { timeoutMs: 15000 });
@@ -197,19 +197,5 @@ describe('MirroirManager with the mock server', () => {
     expect(slow.ok && fast.ok).toBe(true);
     expect(fast.durationMs).toBeGreaterThanOrEqual(500);
     expect(Date.now() - started).toBeGreaterThanOrEqual(600);
-  });
-
-  it('reports binary_missing for a missing Mirroir binary without spawning anything', async () => {
-    ctx = await createDeviceContext({ start: false });
-    const { MirroirManager } = await import('../../src/mcp/mirroir-manager.js');
-    const { silentLogger } = await import('../../src/core/logger.js');
-    ctx.settings.update({ connection: { mirroirBinaryPath: '/nonexistent/iphone-ai-test/mirroir' } });
-    const manager = new MirroirManager({ paths: ctx.paths, settings: ctx.settings, log: silentLogger, activity: ctx.activity });
-    expect(manager.resolveBinary()).toBeNull();
-    await manager.start();
-    expect(manager.info().state).toBe('binary_missing');
-    expect(manager.info().lastError).toContain('/nonexistent/iphone-ai-test/mirroir');
-    await expect(manager.call('status')).rejects.toThrow(/not found/);
-    expect(await manager.runDoctor()).toBeNull();
   });
 });

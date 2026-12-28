@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import './messages';
 import type { ControlMode } from '@iphone-ai/shared';
-import { setLanguage, type Language } from '../../lib/i18n';
+import { platformShortcuts, setLanguage, type Language } from '../../lib/i18n';
 import { makeBootstrap, makeMessage, makeSettings, makeStep, makeTask } from '../../test/fixtures';
 import { TaskCard } from '../../components/chat';
 import { appStore, reduceBootstrap, replaceMessages, resetStoreForTests, setConnection, setTaskSteps, upsertTask } from '../../state/store';
@@ -150,7 +150,7 @@ describe('ConversationView welcome safety line', () => {
       setConnection({ socket: 'open' });
     });
     render(<ConversationView conversation={null} onCreated={vi.fn()} onChanged={vi.fn()} onDelete={vi.fn()} />);
-    expect(screen.getByText(SAFETY[language][mode])).toBeInTheDocument();
+    expect(screen.getByText(platformShortcuts(SAFETY[language][mode], language))).toBeInTheDocument();
     expect(screen.queryByText(/always ask for your approval|تطلب موافقتك دائمًا/)).not.toBeInTheDocument();
   });
 });

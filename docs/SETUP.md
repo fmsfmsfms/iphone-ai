@@ -128,3 +128,51 @@ pnpm typecheck
 
 In development the data directory is `./.data` and macOS permissions apply to the
 terminal app that runs `pnpm dev`.
+
+### Windows (in progress)
+
+The backend, the web UI, `pnpm dev` and all automated tests run on Windows. iPhone AI can
+**show** an iPhone connected by USB; **tapping and typing are not available yet**, and neither
+is the Windows desktop app. The macOS version is not affected; it keeps using iPhone Mirroring
+and Mirroir, never USB.
+
+**Connecting an iPhone by USB** (written from the tools' documentation; not yet tried with a
+real iPhone):
+
+1. Install **Apple Devices** from the Microsoft Store and open it once: it contains Apple's USB
+   driver and service. Plug the iPhone in, unlock it and tap *Trust*. iPhone AI now shows the
+   connection, and says that WebDriverAgent is missing.
+2. Turn on *Developer Mode* on the iPhone (Settings → Privacy & Security).
+3. Install [WebDriverAgent](https://github.com/appium/WebDriverAgent) on the iPhone. It is the
+   open-source app that reads the screen, and must be signed with your own Apple developer
+   certificate.
+4. Start it with [go-ios](https://github.com/danielpaulus/go-ios), keeping both commands
+   running (the tunnel is for iOS 17 and later). Use the bundle id you signed it with:
+
+   ```powershell
+   ios tunnel start --userspace
+   ```
+
+   ```powershell
+   ios image auto
+   ```
+
+   ```powershell
+   ios runwda --bundleid=<your id>.xctrunner --testrunnerbundleid=<your id>.xctrunner --xctestconfig=WebDriverAgentRunner.xctest --env USE_IP=127.0.0.1
+   ```
+
+   Keep `USE_IP=127.0.0.1`: WebDriverAgent has no password, and without it other devices on
+   the same Wi-Fi may be able to control the iPhone while it runs.
+
+To try the UI on Windows with the simulated phone from the tests (PowerShell):
+
+```powershell
+$env:IPHONE_AI_MIRROIR_MOCK = "$PWD\packages\server\test\mock-mirroir\server.mjs"
+pnpm dev
+```
+
+- The development data directory is `%LOCALAPPDATA%\iPhone AI Dev`, outside the repository, so
+  that a OneDrive-synced folder never uploads the database, screenshots or keys.
+- If port 5173 is taken, the UI moves to the next free port; open the address it prints.
+- `E2E_BROWSER_CHANNEL=chrome` (or `msedge`) runs `pnpm test:e2e` in the installed browser
+  instead of Playwright's own.

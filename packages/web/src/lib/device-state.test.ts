@@ -9,6 +9,7 @@ import {
   providerReadiness,
   touchAvailability,
   type ManualInputContext,
+  usbReason,
 } from './device-state';
 
 const session = { id: 's', kind: 'desktop' as const, canControl: true, remote: false };
@@ -108,6 +109,10 @@ describe('viewerBlock', () => {
     const notRunning = makeStatus();
     notRunning.mirroring.state = 'not_running';
     expect(viewerBlock(notRunning, null, true)?.kind).toBe('not_running');
+    // Windows: no advice about iPhone Mirroring, but what the USB bridge says is missing.
+    const usb = { ...notRunning, server: { ...notRunning.server, usb: true }, mirroring: { ...notRunning.mirroring, rawStatus: 'Not running — no iPhone' } };
+    expect(viewerBlock(usb, null, true)).toEqual({ kind: 'usb', status: 'Not running — no iPhone' });
+    expect(usbReason('Not running — no iPhone — really')).toBe('No iPhone — really');
     const paused = makeStatus();
     paused.mirroring.state = 'paused';
     expect(viewerBlock(paused, null, true)?.kind).toBe('paused');

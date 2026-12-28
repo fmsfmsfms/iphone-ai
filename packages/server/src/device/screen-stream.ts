@@ -120,7 +120,7 @@ export class ScreenStream {
       return { fps: 0, reason: 'Screen Recording permission not confirmed' };
     }
     if (status.mirroring.state === 'paused') return { fps: 0, reason: 'iPhone Mirroring is paused' };
-    if (status.mirroring.state !== 'connected') return { fps: 0, reason: 'iPhone Mirroring is not connected' };
+    if (status.mirroring.state !== 'connected') return { fps: 0, reason: status.server.usb ? 'The iPhone is not connected' : 'iPhone Mirroring is not connected' };
     if (cfg.pauseWhenHidden && this.visibleViewers() === 0 && status.controlOwner === 'none') {
       return { fps: 0, reason: 'No visible viewer' };
     }

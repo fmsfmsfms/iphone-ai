@@ -10,7 +10,9 @@ const env = (globalThis as { process?: { env: Record<string, string | undefined>
 
 /** Backend for the dev proxy; override with IPHONE_AI_BACKEND=http://127.0.0.1:<port>. */
 const BACKEND = env['IPHONE_AI_BACKEND'] ?? 'http://127.0.0.1:47823';
-const DEV_ORIGINS = new Set(['http://localhost:5173', 'http://127.0.0.1:5173']);
+/** Set by scripts/dev.mjs when 5173 is taken. */
+const PORT = Number(env['IPHONE_AI_WEB_PORT'] ?? 5173);
+const DEV_ORIGINS = new Set([`http://localhost:${PORT}`, `http://127.0.0.1:${PORT}`]);
 
 interface HeaderedRequest {
   headers: Record<string, string | string[] | undefined>;
@@ -39,7 +41,7 @@ function rewriteDevOrigin(proxy: ProxyServer): void {
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {
-    port: 5173,
+    port: PORT,
     strictPort: true,
     proxy: {
       '/api': { target: BACKEND, changeOrigin: true, configure: (proxy) => rewriteDevOrigin(proxy as unknown as ProxyServer) },

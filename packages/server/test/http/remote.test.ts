@@ -202,6 +202,8 @@ describe('remote listener', () => {
       expect(res.statusCode, url).toBe(200);
       expect(res.body, url).not.toContain('SECRET123');
       expect(res.body, url).not.toContain(homedir());
+      // As it would appear inside JSON (Windows paths have escaped backslashes there).
+      expect(res.body, url).not.toContain(JSON.stringify(homedir()).slice(1, -1));
     }
     const providers = await remote.app.inject({ method: 'GET', url: '/api/providers', headers: remoteHeaders(cookie) });
     // Still visibly configured for the remote UI.
@@ -209,7 +211,10 @@ describe('remote listener', () => {
       'https://proxy.example/v1?[redacted]',
     );
     const info = await remote.app.inject({ method: 'GET', url: '/api/diagnostics/info', headers: remoteHeaders(cookie) });
-    expect(info.json()).toMatchObject({ dataDir: '~/Library/Application Support/iPhone AI', mirroirBinary: '~/bin/mirroir' });
+    expect(info.json()).toMatchObject({
+      dataDir: path.join('~', 'Library', 'Application Support', 'iPhone AI'),
+      mirroirBinary: path.join('~', 'bin', 'mirroir'),
+    });
 
     // A general-only PUT from a control-granted remote session gets the redacted settings back too.
     h.ctx.settings.mutate((draft) => {

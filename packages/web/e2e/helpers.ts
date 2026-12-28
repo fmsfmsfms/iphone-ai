@@ -70,7 +70,16 @@ export function writeMockState(patch: MockState, options: { replace?: boolean } 
   const next = options.replace ? patch : { ...readMockState(), ...patch };
   const tmp = `${file}.tmp-${process.pid}`;
   writeFileSync(tmp, JSON.stringify(next));
-  renameSync(tmp, file);
+  // Windows refuses to replace a file while the other process reads it.
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      renameSync(tmp, file);
+      return;
+    } catch (err) {
+      if (process.platform !== 'win32' || attempt === 20) throw err;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+    }
+  }
 }
 
 /** Every line of mock-calls.jsonl: tool calls plus lifecycle lines ({event}, {signal}). */
