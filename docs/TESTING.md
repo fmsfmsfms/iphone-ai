@@ -66,6 +66,27 @@ Origin, remote sessions, rate limiting), workflows, and the AI task loop end-to-
 
 ## Real device
 
+**v0.12.0 on Windows over USB, first input, 2026-12-28.** Same iPhone and WebDriverAgent as
+below, portrait, with the iPhone owner's approval. A test build with the input lock
+(`REAL_IPHONE_INPUT`) opened was used; the committed version keeps it closed. Every step went
+through the app's own manual control and was checked on a picture or by the texts.
+
+| Step | Result |
+|---|---|
+| Home from another app | Home Screen shown, 1.8 s |
+| Page swipe | moved to another Home Screen page, 3.0 s |
+| Home while a Home Screen page is shown | nothing happens; iOS's own gesture would go to the first page |
+| Spotlight | opened, 5.7 s |
+| Type "Settings", then Return | typed exactly; Settings opened (2.4 s and 2.6 s) |
+| Tap the search button in Settings | hit; the search box opened, 1.7 s |
+| Type "wifi" while the Arabic keyboard is shown | typed exactly, results shown, 2.7 s |
+| Tap the X, then Home | search closed, Home Screen shown |
+| `describe_screen` in Settings | **wrong:** only "Toolbar"; iOS reports everything in that window as not visible although it is on screen |
+
+Times include the status check before each action. Not tried on a real iPhone: double tap, long
+press, drag, back, App Switcher, `launch_app` as one command, modifier keys, STOP during an
+input, typing Arabic, and landscape.
+
 **v0.11.2 on Windows over USB, view only, 2026-12-28.** iPhone19,4, iOS 27.3.1, portrait;
 WebDriverAgent 16.15.3 installed with Xcode 27.3, started with go-ios 1.3.2 and
 `USE_IP=127.0.0.1`. No input was sent to the iPhone.

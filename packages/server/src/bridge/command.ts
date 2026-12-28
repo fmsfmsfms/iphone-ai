@@ -9,8 +9,9 @@ import { fileURLToPath } from 'node:url';
 import { DEFAULT_USBMUX_PORT, usbmuxPort } from './usb.js';
 
 /**
- * Taps, swipes and typing on a REAL iPhone over USB: off until they have been
- * tried on one with its owner's approval. Not a setting on purpose.
+ * Taps, swipes and typing on a REAL iPhone over USB: off. A first short
+ * test worked (docs/TESTING.md); open it only when the owner asks for it. Not a
+ * setting on purpose.
  */
 const REAL_IPHONE_INPUT = false;
 

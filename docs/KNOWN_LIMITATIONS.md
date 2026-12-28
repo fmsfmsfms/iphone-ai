@@ -3,10 +3,12 @@
 ## Windows (in progress)
 
 - **A real iPhone is view only.** Taps, swipes and typing are built, but switched off in the
-  code (`usbInputAllowed` in `bridge/command.ts`) until they have been tried on a real iPhone
-  with its owner's approval. They have only been tested on the simulated iPhone, which checks
-  what is sent, not how iOS reacts: the timing of gestures, Spotlight, the App Switcher and
-  back swipe, and typing in other keyboard languages are unproven.
+  code (`usbInputAllowed` in `bridge/command.ts`) until the owner asks for them. A first
+  short test on a real iPhone worked (taps, a page swipe, Home, Spotlight, typing; see TESTING);
+  the other gestures and STOP are only tested on the simulated iPhone.
+- **Texts can be missing.** In the Settings app iOS reports the whole window as not visible, so
+  only "Toolbar" is read. The AI cannot work reliably in such an app; the picture is correct.
+- **Home does nothing when a Home Screen page is already shown**; it does not go to the first page.
 - **Not available over USB:** scrolling until a text is found, and opening a URL.
 - **Typing goes to whatever field is active**; iPhone AI cannot tell whether there is one.
 - **STOP cannot recall what is already on the iPhone:** one gesture, or up to 20 characters.
