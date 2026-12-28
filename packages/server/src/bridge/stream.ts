@@ -18,6 +18,7 @@
 
 import type { Socket } from 'node:net';
 
+import type { ControlRequest } from './coredevice/control.js';
 import { PhoneMedia, type Screen } from './coredevice/media.js';
 import { JpegStreamParser, jpegSize } from './mjpeg.js';
 import { UsbError, UsbMux, usbmuxPort, type UsbDevice } from './usb.js';
@@ -106,6 +107,12 @@ class LiveStream {
     if ((phase === 'down' || phase === 'move' || phase === 'up') && Number.isFinite(x) && Number.isFinite(y)) this.media?.sendTouch(phase, { x: x as number, y: y as number });
   }
 
+  /** Answers with a status message; `ok: null` when the iPhone's own services are not in use. */
+  async control(id: unknown, request: ControlRequest): Promise<void> {
+    const outcome = await (this.media?.control(request) ?? Promise.resolve(null)).catch(() => ({ ok: false, text: 'The connection to the iPhone was lost.' }));
+    say({ event: 'control', id, ok: outcome?.ok ?? null, ...(outcome ? { message: outcome.text } : {}) });
+  }
+
   private check(): void {
     this.pending = true;
     this.wake();
@@ -188,13 +195,13 @@ class LiveStream {
     }
   }
 
-  private lastNote = '';
+  private readonly lastNotes = new Map<string, string>();
   /** To the app's log, once for each new reason. */
   private note(what: string, err: unknown): void {
     const code = (err as { code?: unknown }).code;
     const line = `${what}: ${err instanceof Error ? err.message : String(err)}${typeof code === 'number' ? ` (${code})` : ''}`;
-    if (line !== this.lastNote) process.stderr.write(`${line}\n`);
-    this.lastNote = line;
+    if (line !== this.lastNotes.get(what)) process.stderr.write(`${line}\n`);
+    this.lastNotes.set(what, line);
   }
 
   private async startJpegs(): Promise<void> {
@@ -258,9 +265,9 @@ let input = '';
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', (text: string) => {
   const lines = (input + text).split('\n');
-  input = lines.pop()!.slice(-1000);
+  input = lines.pop()!.slice(-100_000);
   for (const line of lines) {
-    let command: { cmd?: unknown; phase?: unknown; x?: unknown; y?: unknown };
+    let command: { cmd?: unknown; phase?: unknown; x?: unknown; y?: unknown; id?: unknown; request?: unknown };
     try {
       command = JSON.parse(line) as typeof command;
     } catch {
@@ -269,6 +276,7 @@ process.stdin.on('data', (text: string) => {
     if (command.cmd === 'stop') quit();
     else if (command.cmd === 'key') live?.requestKeyPicture();
     else if (command.cmd === 'touch') live?.touch(command);
+    else if (command.cmd === 'control') void live?.control(command.id, command.request as ControlRequest);
     else if (command.cmd === 'media') {
       wanted = readWanted(command) ?? wanted;
       live?.want(wanted);

@@ -18,6 +18,7 @@ import { typeable } from '../../src/bridge/screen-input.js';
 import { STOP_NOTIFICATION } from '../../src/mcp/stop-notification.js';
 import { MUTATING_TOOLS, READONLY_TOOLS } from '../../src/mcp/workspace.js';
 import { waitFor } from '../helpers/context.js';
+import { FakeCoreDevice } from './fake-coredevice.js';
 import { startFakeIPhone, type FakeIPhone, type FakeInput } from './fake-iphone.mjs';
 
 it('the tests cannot reach a real iPhone: the bridge gets another address than Apple\'s USB service', () => {
@@ -206,6 +207,32 @@ describe('input on the simulated iPhone', FLAKY_NODE, () => {
       phone.input.length = 0;
       expect((await call('launch_app', { name: 'Settings' })).error).toBe(false);
       expect(phone.input.map((i) => (i.kind === 'type' ? i.text : i.kind))).toEqual(['home', 'touch', 'Settings', '\r']);
+    });
+  });
+
+  it('on iOS 27 opens apps directly and presses the App Switcher key', async () => {
+    const core = new FakeCoreDevice();
+    core.apps = [
+      { name: 'Settings', bundleIdentifier: 'com.apple.Preferences' },
+      { name: '\u200eWhatsApp Business', bundleIdentifier: 'net.whatsapp.WhatsAppSMB' },
+      { name: '\u200eWhatsApp', bundleIdentifier: 'net.whatsapp.WhatsApp' },
+      { name: 'الطقس', bundleIdentifier: 'com.apple.weather' },
+      { name: 'Alinma', bundleIdentifier: 'com.example.app' },
+      { name: 'My money', bundleIdentifier: 'com.alinma.money' },
+    ];
+    phone.state.coredevice = core;
+    await withBridge({ allow: MUTATING_TOOLS, blockedApps: ['Alinma'] }, phone.address, async ({ call }) => {
+      expect(await call('press_app_switcher')).toEqual({ error: false, text: 'Pressed the App Switcher key' });
+      await waitFor(() => core.buttons.length === 2);
+      expect(core.buttons).toEqual([[1, 0xff01, 0x10], [2, 0xff01, 0x10]]);
+      for (const name of ['settings', 'whats app', 'Whats', 'الطقس']) expect((await call('launch_app', { name })).error, name).toBe(false);
+      expect(core.opened).toEqual(['com.apple.Preferences', 'net.whatsapp.WhatsApp', 'net.whatsapp.WhatsApp', 'com.apple.weather']);
+      for (const name of ['Alinma', 'Alinma app', 'my money']) expect(await call('launch_app', { name }), name).toMatchObject({ error: true, text: expect.stringContaining('blocked') });
+      expect(core.opened).toHaveLength(4);
+      expect(phone.input).toEqual([]);
+      // Not on the list: Spotlight may know it.
+      expect((await call('launch_app', { name: 'Calendar' })).error).toBe(false);
+      expect(phone.input.map((i) => (i.kind === 'type' ? i.text : i.kind))).toEqual(['home', 'touch', 'Calendar', '\r']);
     });
   });
 

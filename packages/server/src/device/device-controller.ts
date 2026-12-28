@@ -45,6 +45,7 @@ import {
   touchPageSwipe,
 } from '@iphone-ai/shared';
 
+import type { ControlRequest } from '../bridge/coredevice/control.js';
 import type { ActivityLog } from '../core/activity-log.js';
 import type { EventHub } from '../core/events.js';
 import { newId } from '../core/ids.js';
@@ -162,6 +163,8 @@ export const DESCRIBE_SETTLE_MS = 700;
 const FOCUS_STEALING_TOOLS = new Set(['tap', 'double_tap', 'long_press', 'swipe', 'drag', 'type_text', 'press_key', 'launch_app', 'scroll_to', 'press_back']);
 
 export class DeviceController extends EventEmitter {
+  /** Windows: the way through the connection of the live video (LiveCapture.control). */
+  directControl: ((request: ControlRequest) => Promise<{ ok: boolean; text: string } | null>) | null = null;
   private readonly queue: Job<unknown>[] = [];
   private running: Job<unknown> | null = null;
   private pendingFrame: Promise<Frame> | null = null;
@@ -652,7 +655,7 @@ export class DeviceController extends EventEmitter {
       const started = Date.now();
       let outcome: ToolCallOutcome;
       try {
-        const glided = action.kind === 'swipe' ? await this.glideSwipe(action) : null;
+        const glided = action.kind === 'swipe' ? await this.glideSwipe(action) : await this.controlDirectly(action);
         if (glided) {
           outcome = glided;
         } else {
@@ -727,6 +730,16 @@ export class DeviceController extends EventEmitter {
     if (result.code === 'stopped') throw new DeviceError('Stopped by the emergency stop.', 'stop_latched');
     if (result.fallback) return null;
     return { ok: false, text: `Swipe failed: ${result.message}`, images: [], durationMs };
+  }
+
+  /** Null when the bridge should do it: no live connection, or not one of these actions. */
+  private async controlDirectly(action: DeviceAction): Promise<ToolCallOutcome | null> {
+    if (!this.directControl || (action.kind !== 'press_app_switcher' && action.kind !== 'launch_app')) return null;
+    const { allow, blockedApps } = buildPermissionFile(this.settings.get());
+    if (!allow.includes(ACTION_TOOL[action.kind])) return null;
+    const started = Date.now();
+    const answer = await this.directControl(action.kind === 'launch_app' ? { do: 'launch_app', name: action.name, blockedApps: blockedApps ?? [] } : { do: 'app_switcher' });
+    return answer && { ...answer, images: [], durationMs: Date.now() - started };
   }
 
   /**

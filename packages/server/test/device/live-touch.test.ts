@@ -133,6 +133,27 @@ describe('the rules for it', () => {
     return null;
   };
 
+  it('the App Switcher and opening an app go through the connection of the video, by the same rules', async () => {
+    const asked: unknown[] = [];
+    let answer: { ok: boolean; text: string } | null = { ok: true, text: 'Pressed the App Switcher key' };
+    c.device.directControl = async (request) => (asked.push(request), answer);
+    const bridge = vi.spyOn(c.mirroir, 'call');
+    const inputs = () => bridge.mock.calls.map(([tool]) => tool).filter((tool) => ['press_app_switcher', 'launch_app', 'press_home'].includes(tool));
+    expect(await c.device.perform({ kind: 'press_app_switcher' }, user())).toMatchObject({ ok: true, message: 'Pressed the App Switcher key' });
+    await c.device.perform({ kind: 'launch_app', name: 'Settings' }, user());
+    expect(asked).toEqual([{ do: 'app_switcher' }, { do: 'launch_app', name: 'Settings', blockedApps: expect.arrayContaining(c.settings.get().permissions.blockedApps) }]);
+    expect(inputs()).toEqual([]);
+    // Without that connection the bridge does it; so it does everything else.
+    answer = null;
+    await c.device.perform({ kind: 'press_app_switcher' }, user());
+    await c.device.perform({ kind: 'press_home' }, user());
+    expect(inputs()).toEqual(['press_app_switcher', 'press_home']);
+    asked.length = 0;
+    c.settings.update({ permissions: { manualControlEnabled: false } });
+    await expect(c.device.perform({ kind: 'press_app_switcher' }, user())).rejects.toMatchObject({ code: 'not_authorized' });
+    expect(asked).toEqual([]);
+  });
+
   it('are those of every other touch', async () => {
     expect(start()).toEqual({ width: 410, height: 898 });
     expect(code(() => start(user({ geometryId: '898x410' })))).toBe('geometry_changed');

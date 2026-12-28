@@ -8,6 +8,7 @@ import type { Route } from '../lib/router';
 
 const DashboardPage = lazy(() => import('../pages/dashboard/index'));
 const LivePage = lazy(() => import('../pages/live/index'));
+const PhonePage = lazy(() => import('../pages/phone/index'));
 const AssistantPage = lazy(() => import('../pages/assistant/index'));
 const AutomationsPage = lazy(() => import('../pages/automations/index'));
 const ActivityPage = lazy(() => import('../pages/activity/index'));
@@ -31,6 +32,9 @@ export function RouteView({ route }: { route: Route }) {
       break;
     case 'live':
       page = <LivePage />;
+      break;
+    case 'phone':
+      page = <PhonePage />;
       break;
     case 'assistant':
       page = <AssistantPage conversationId={route.conversationId} />;

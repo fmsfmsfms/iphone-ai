@@ -46,6 +46,8 @@ export interface PhoneViewerProps {
   interactive?: boolean;
   /** Show the toolbar (refresh, download, enlarge, open mirroring, touch mode). */
   toolbar?: boolean;
+  /** Only the phone: no toolbar and no numbers; a click is always a tap (Phone page). */
+  bare?: boolean;
   /** `compact` is the small read-only dashboard preview. */
   variant?: 'full' | 'compact';
   /** Show the enlarge button (off inside the enlarged view itself). */
@@ -103,7 +105,7 @@ function useDoubleBuffer(latest: LoadedFrame | null) {
   return { layers, front: layers[layers.front], onLoad };
 }
 
-export function PhoneViewer({ interactive = false, toolbar = true, variant = 'full', allowEnlarge = true, className }: PhoneViewerProps) {
+export function PhoneViewer({ interactive = false, bare = false, toolbar = !bare, variant = 'full', allowEnlarge = !bare, className }: PhoneViewerProps) {
   const { t, formatNumber } = useI18n();
   const compact = variant === 'compact';
   const status = useAppStore((s) => s.status);
@@ -124,16 +126,18 @@ export function PhoneViewer({ interactive = false, toolbar = true, variant = 'fu
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [areaRef, area] = useElementSize<HTMLDivElement>();
   const [enlarged, setEnlarged] = useState(false);
-  const [mode, setMode] = useState<TouchMode>(() => {
+  const [chosenMode, setMode] = useState<TouchMode>(() => {
     const saved = readJson<string>(STORAGE_KEYS.touchMode, 'tap');
     return saved === 'long_press' || saved === 'double_tap' ? saved : 'tap';
   });
+  const mode = bare ? 'tap' : chosenMode;
+  const usb = status?.server.usb === true;
   const { refresh, refreshing } = useScreenRefresh();
   const [opening, setOpening] = useState(false);
   const now = useNow(1000);
 
   useEffect(() => registerViewer(), []);
-  useEffect(() => writeJson(STORAGE_KEYS.touchMode, mode), [mode]);
+  useEffect(() => writeJson(STORAGE_KEYS.touchMode, chosenMode), [chosenMode]);
 
   // Meta for the polled screenshot: prefer the announcement matching its seq.
   const polledMeta = front?.meta ?? (announced && front && announced.seq === front.seq ? announced : null);
@@ -218,7 +222,7 @@ export function PhoneViewer({ interactive = false, toolbar = true, variant = 'fu
 
   // Say "Live" only while live frames actually arrive here; otherwise the polling numbers.
   const statsLabel = live.flowing
-    ? t(status?.server.usb ? 'viewer.stats.liveUsb' : 'viewer.stats.live', {
+    ? t(usb ? 'viewer.stats.liveUsb' : 'viewer.stats.live', {
         fps: formatNumber(live.fps, { maximumFractionDigits: live.fps < 10 ? 1 : 0 }),
         latency: formatNumber(Math.round(live.latencyMs ?? 0)),
       })
@@ -264,7 +268,7 @@ export function PhoneViewer({ interactive = false, toolbar = true, variant = 'fu
                 </ToggleButton>
               </ToggleButtonGroup>
               {touchEnabled ? (
-                <StatusChip tone="accent" size="sm" icon={<Hand />} hideDot label={t('viewer.touch.enabled')} tooltip={t('viewer.touch.enabledHint')} />
+                <StatusChip tone="accent" size="sm" icon={<Hand />} hideDot label={t('viewer.touch.enabled')} tooltip={t(usb ? 'viewer.touch.enabledHintUsb' : 'viewer.touch.enabledHint')} />
               ) : (
                 <StatusChip
                   tone="default"
@@ -373,17 +377,19 @@ export function PhoneViewer({ interactive = false, toolbar = true, variant = 'fu
         ) : null}
       </div>
 
-      <div className={['flex flex-wrap items-center justify-center gap-x-2 gap-y-1 px-2 text-center text-muted', compact ? 'pt-2 text-[11px]' : 'pt-3 text-xs'].join(' ')}>
-        <span className="tabular-nums" data-testid="viewer-stats">
-          {statsLabel}
-        </span>
-        {lastFrameAt ? (
+      <div className={['flex flex-wrap items-center justify-center gap-x-2 gap-y-1 px-2 text-center text-muted', compact ? 'pt-2 text-[11px]' : bare ? 'text-xs' : 'pt-3 text-xs'].join(' ')}>
+        {!bare ? (
+          <span className="tabular-nums" data-testid="viewer-stats">
+            {statsLabel}
+          </span>
+        ) : null}
+        {!bare && lastFrameAt ? (
           <span>
             · {t('viewer.stats.updated')} <RelativeTime at={lastFrameAt} />
           </span>
         ) : null}
         {stale ? <StatusChip tone="warning" size="sm" label={t('viewer.stale')} tooltip={t('viewer.staleHint')} /> : null}
-        {!compact && touchEnabled ? <span className="hidden text-muted/80 lg:inline">· {t('viewer.touch.hint')}</span> : null}
+        {!compact && !bare && touchEnabled ? <span className="hidden text-muted/80 lg:inline">· {t(usb ? 'viewer.touch.hintUsb' : 'viewer.touch.hint')}</span> : null}
       </div>
 
       {allowEnlarge ? (

@@ -3,7 +3,8 @@
 // a drag is a Mirroir swipe with the user's own start/end points, and a flick
 // (released while moving) pages (a click-drag in Long press mode;
 // lib/gestures.ts). While the screen is focused, the arrow keys page like a
-// flick (↑ = next item).
+// flick (↑ = next item). Over USB the arrow keys scroll the way they point, from
+// anywhere on the page, and so does the mouse wheel over the screen.
 // Over USB, on a picture that takes live touches (FrameMeta.touch), the pointer is
 // the finger itself in Tap mode: down, every move and up go out as they happen
 // (lib/live-screen.ts), and iOS decides what it was.
@@ -29,10 +30,12 @@ import {
   type PointerSample,
   type TouchMode,
 } from '../../lib/gestures';
+import { isTypingTarget, openDialog, useWindowKeydown } from '../../lib/hotkeys';
 import { useI18n } from '../../lib/i18n';
 import { liveScreen, type TouchHandle } from '../../lib/live-screen';
+import { wheelPixels, type ScrollDirection } from '../../lib/phone-scroll';
 import { useAppStore } from '../../state/store';
-import { reportTouchRefusal, sendManualAction } from './phone-actions';
+import { phoneScroll, reportTouchRefusal, scrollScreen, sendManualAction } from './phone-actions';
 
 export type { TouchMode } from '../../lib/gestures';
 
@@ -73,6 +76,9 @@ type Line = { from: { x: number; y: number }; to: { x: number; y: number } };
 const USB_MAX_TOUCHES = 3;
 const FLICK_TRAIL_MS = 260;
 const FLICK_KEYS = 'ArrowUp ArrowDown ArrowLeft ArrowRight';
+const SCROLL_KEYS: Record<string, ScrollDirection> = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
+/** A key held down scrolls again after this time. */
+const KEY_REPEAT_MS = 600;
 
 let rippleSeq = 0;
 
@@ -255,8 +261,44 @@ export function TouchSurface({ imageRef, meta, natural, mode, keyboardFlicks = f
     flickTimer.current = setTimeout(() => setFlick(null), FLICK_TRAIL_MS);
   };
 
+  const scrolledAt = useRef(-Infinity);
+  useWindowKeydown(
+    (e) => {
+      const direction = SCROLL_KEYS[e.key];
+      if (!direction || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || isTypingTarget(e.target)) return;
+      // With a dialog open, only the phone inside it (the enlarged view).
+      const dialog = openDialog();
+      if (dialog && !dialog.contains(surfaceRef.current)) return;
+      e.preventDefault();
+      if (busy.current || gesture.current || (e.repeat && performance.now() - scrolledAt.current < KEY_REPEAT_MS)) return;
+      scrolledAt.current = performance.now();
+      void scrollScreen(direction);
+    },
+    { enabled: usb && keyboardFlicks },
+  );
+
+  const onWheel = useRef<(e: WheelEvent) => void>(() => undefined);
+  onWheel.current = (e) => {
+    if (e.ctrlKey) return;
+    e.preventDefault();
+    const point = map(e.clientX, e.clientY, true);
+    if (!point || !geometry || gesture.current || busy.current) return;
+    const delta = wheelPixels(e);
+    if (meta.touch && phoneScroll.wheel(delta, point, { width: geometry.widthPt, height: geometry.heightPt, geometryId: geometry.geometryId })) return;
+    const [along, back, forth] = Math.abs(delta.x) > Math.abs(delta.y) ? ([delta.x, 'left', 'right'] as const) : ([delta.y, 'up', 'down'] as const);
+    if (Math.abs(along) >= 30) void scrollScreen(along > 0 ? forth : back);
+  };
+  useEffect(() => {
+    const surface = surfaceRef.current;
+    if (!surface || !usb) return;
+    // React's own listener could not keep the page from scrolling.
+    const listener = (e: WheelEvent) => onWheel.current(e);
+    surface.addEventListener('wheel', listener, { passive: false });
+    return () => surface.removeEventListener('wheel', listener);
+  }, [usb]);
+
   const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (!keyboardFlicks || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+    if (usb || !keyboardFlicks || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
     const direction = flickDirectionForKey(e.key);
     if (!direction) return;
     // Arrow keys never scroll the page while the phone screen has focus.
@@ -315,14 +357,14 @@ export function TouchSurface({ imageRef, meta, natural, mode, keyboardFlicks = f
       ))}
       {keyboardFlicks ? (
         <span id={hintId} className="sr-only">
-          {t('viewer.flick.description')}
+          {t(usb ? 'viewer.flick.descriptionUsb' : 'viewer.flick.description')}
         </span>
       ) : null}
       {sending ? (
         <span className="pointer-events-none absolute top-2 start-1/2 -translate-x-1/2 rounded-full bg-black/70 px-2.5 py-1 text-[11px] text-white rtl:translate-x-1/2">
           {t('viewer.touch.sending')}
         </span>
-      ) : keyboardFlicks && focused ? (
+      ) : keyboardFlicks && focused && !usb ? (
         <span
           aria-hidden
           className="pointer-events-none absolute bottom-3 start-1/2 -translate-x-1/2 rounded-full bg-black/70 px-2.5 py-1 text-[11px] whitespace-nowrap text-white rtl:translate-x-1/2"

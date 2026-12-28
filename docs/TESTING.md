@@ -22,22 +22,23 @@ Last full run: 2026-10-15, v0.8.0, with the official Node 22 toolchain (`source 
 
 ### Windows
 
-Run 2026-12-28, v0.17.0, on Windows 11 with Node 24.15.0 (not the bundled Node 22, which
+Run 2026-12-28, v0.18.0, on Windows 11 with Node 24.15.0 (not the bundled Node 22, which
 `package:mac` only fetches for macOS). MOCK only: these suites use a simulated iPhone
 (`test/bridge/fake-iphone.mjs`); the real one is under "Real device". The macOS suites above were
 not re-run for this version.
 
 | Suite | Result |
 |---|---|
-| Backend unit + integration (MOCK), incl. the USB bridge | 704 passed, 9 skipped |
-| UI unit (jsdom) | 356 passed |
-| Browser E2E (installed Chrome, `E2E_BROWSER_CHANNEL=chrome`) | 25 passed, in four parallel groups |
+| Backend unit + integration (MOCK), incl. the USB bridge | 708 passed, 9 skipped |
+| UI unit (jsdom) | 364 passed |
+| Browser E2E (installed Chrome, `E2E_BROWSER_CHANNEL=chrome`) | 27 passed, in four parallel groups |
 | Built backend + bridge, input on the simulated iPhone (v0.12.0) | with manual control off, a tap is refused and nothing arrives; with it on, tap and typing arrive; STOP after 1.3 s let 80 of 300 characters through, and input stayed refused |
 | Built backend + bridge on a PC without Apple's USB driver (v0.11.0) | reports the missing driver and how to install it |
 | `pnpm dev` (v0.10.0) | starts, reloads on a source change, and Ctrl-C stops it; the mock received the stop both times |
 | Windows app, unit (`cd src-windows && cargo test`) | 8 passed |
 | Packaged Windows app, live touch on the simulated iPhone (v0.17.0) | tap, drag of 65 reports, swipe from the bottom edge and holding for 2.5 s: every report arrived, in order, 0–1 ms after the window sent it (14 ms for the first tap); STOP lifted a held finger after 5 ms, and so did leaving the page |
-| Live touch on a real iPhone | **not run yet**; only the list of its services was read |
+| Packaged Windows app, scrolling and buttons on the simulated iPhone (v0.18.0) | one wheel notch is one stroke of about 70 pt, six quick notches are one stroke; each arrow key and button is one stroke of about 200 pt in 0.16 s, in the right direction, on both pages; the App Switcher key, opening Settings and TikTok; a blocked app is refused; after STOP nothing arrives |
+| The same on a real iPhone (v0.18.0) | **not run yet**; only its list of apps was read (447 apps in 0.1 s) |
 | Packaged Windows app with the simulated iPhone and a made-up H.265 clip (v0.16.0) | window after 1.3 s; picture 1398×2034, about 39 per second; sound starts without a click; a second start only shows the first window; closing it stops everything, and so does ending it by force; after a backend crash the error page and *Try Again* work; go-ios is started again after 5 s, then 10 s |
 | Windows app starting WebDriverAgent on a real iPhone | **not run yet** |
 | Mac shell (`src-tauri`) | macOS only |
@@ -69,6 +70,14 @@ Origin, remote sessions, rate limiting), workflows, and the AI task loop end-to-
   development shell), iPhone Mirroring observed "Paused" (355×782 pt) then "Not running".
 
 ## Real device
+
+**v0.17.0 on Windows over USB, live touch, 2026-12-28.** The owner's own touches; iPhone AI's log and
+the names and contents of the iPhone's crash reports were read afterwards. Live touches arrived (one
+opened an app), but iOS ended its touch service `dtuhidd` 13 times, each time within seconds of a
+touch: our messages were marked “answer wanted”, which that service never gives. The touches after
+that took the slow way for 5–10 s. Fixed in v0.18.0, where the simulated iPhone behaves the same way
+and the tests fail with the old mark; the fix has not been confirmed on the real iPhone yet. In the same
+session the iPhone refused its video three times (error 9022), for 1 to 12 minutes; cause unknown.
 
 **v0.15.0 on Windows over USB, video and sound, 2026-12-28.** Same iPhone as below, portrait. No
 input was sent for the measurements, and nothing was recorded.

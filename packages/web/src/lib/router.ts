@@ -1,5 +1,5 @@
 // Minimal hash router (no dependency).
-//   #/dashboard · #/live · #/assistant[/<conversationId>] · #/automations[/<workflowId>]
+//   #/dashboard · #/live · #/phone · #/assistant[/<conversationId>] · #/automations[/<workflowId>]
 //   #/activity · #/settings[/<section>]
 // Anything else falls back to #/dashboard.
 
@@ -8,6 +8,7 @@ import { useSyncExternalStore } from 'react';
 export type Route =
   | { name: 'dashboard' }
   | { name: 'live' }
+  | { name: 'phone' }
   | { name: 'assistant'; conversationId?: string }
   | { name: 'automations'; workflowId?: string }
   | { name: 'activity' }
@@ -17,8 +18,8 @@ export type RouteName = Route['name'];
 
 export const DEFAULT_ROUTE: Route = { name: 'dashboard' };
 
-/** Sidebar order; Cmd+1…Cmd+6 follow it. */
-export const SECTION_ORDER: readonly RouteName[] = ['dashboard', 'live', 'assistant', 'automations', 'activity', 'settings'];
+/** Sidebar order; Cmd+1…Cmd+7 follow it. */
+export const SECTION_ORDER: readonly RouteName[] = ['dashboard', 'live', 'phone', 'assistant', 'automations', 'activity', 'settings'];
 
 function decodeSegment(segment: string | undefined): string | undefined {
   if (!segment) return undefined;
@@ -39,6 +40,8 @@ export function parseHash(hash: string): Route {
       return { name: 'dashboard' };
     case 'live':
       return { name: 'live' };
+    case 'phone':
+      return { name: 'phone' };
     case 'assistant': {
       const conversationId = decodeSegment(arg);
       return conversationId ? { name: 'assistant', conversationId } : { name: 'assistant' };

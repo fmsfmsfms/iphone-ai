@@ -5,6 +5,7 @@ import '../pages/assistant/messages';
 import '../pages/automations/messages';
 import '../pages/dashboard/messages';
 import '../pages/live/messages';
+import '../pages/phone/messages';
 import '../pages/settings/messages';
 import { getCatalog, platformShortcuts, registerMessages, setLanguage, t, translate } from './i18n';
 

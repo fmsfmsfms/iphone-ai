@@ -139,6 +139,7 @@ async function main(): Promise<void> {
     unavailableReason: captureHelper.reason,
     media: usbStream !== null,
   });
+  if (usbStream) device.directControl = (request) => live.control(request);
   const stream = new ScreenStream(device, settings, hub, log, live);
   const approvals = new ApprovalBroker(db, hub, activity);
   const screenshots = new ScreenshotStore(db, paths, settings);

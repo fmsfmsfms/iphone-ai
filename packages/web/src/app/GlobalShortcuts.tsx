@@ -1,4 +1,4 @@
-// App-wide shortcuts: Cmd+1…6 sections, Cmd+. STOP, Esc twice (within 800 ms)
+// App-wide shortcuts: Cmd+1…7 sections, Cmd+. STOP, Esc twice (within 800 ms)
 // STOP, ? opens the shortcut reference.
 
 import { useRef } from 'react';
@@ -32,7 +32,7 @@ export function GlobalShortcuts({ onShowShortcuts }: { onShowShortcuts: () => vo
       }
       escape.current.reset();
 
-      const digit = /^Digit([1-6])$/.exec(e.code)?.[1] ?? (/^[1-6]$/.test(e.key) ? e.key : null);
+      const digit = /^Digit([1-7])$/.exec(e.code)?.[1] ?? (/^[1-7]$/.test(e.key) ? e.key : null);
       if (hasMod(e) && !e.shiftKey && !e.altKey && digit) {
         const name = SECTION_ORDER[Number(digit) - 1];
         if (name) {

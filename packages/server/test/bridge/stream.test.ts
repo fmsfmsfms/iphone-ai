@@ -107,6 +107,41 @@ describe('the live picture process', FLAKY_NODE, () => {
     expect(core.touches).toEqual([[0, 0.5, 0.5, 0, 1], [1, 0.25, 0.5, 0, 1], [2, 0.25, 0.5, 0, 1]]);
   });
 
+  it('opens apps and the App Switcher in the tunnel of the video, which goes on', async () => {
+    const core = new FakeCoreDevice();
+    core.apps = [{ name: 'Settings', bundleIdentifier: 'com.apple.Preferences' }, { name: 'Alinma', bundleIdentifier: 'com.example.app' }];
+    phone.state.coredevice = core;
+    const live = start({ picture: 'video', sound: false });
+    await live.until(() => live.count('video') > 5);
+    const answers = () => live.messages.flatMap((m) => (m.type === 'status' && m.status.event === 'control' ? [[m.status.id, m.status.ok, m.status.message]] : []));
+    const blockedApps = ['Alinma', ...Array.from({ length: 200 }, (_, i) => `Some other blocked app number ${i}`)];
+    live.send({ cmd: 'control', id: 1, request: { do: 'app_switcher' } });
+    await live.until(() => answers().length === 1);
+    for (const [i, name] of ['settings', 'alinma', 'Unknown'].entries()) live.send({ cmd: 'control', id: 2 + i, request: { do: 'launch_app', name, blockedApps } });
+    await live.until(() => answers().length === 4);
+    expect(answers().sort((a, b) => Number(a[0]) - Number(b[0]))).toEqual([
+      [1, true, 'Pressed the App Switcher key'],
+      [2, true, 'Opened Settings'],
+      [3, false, expect.stringContaining('blocked')],
+      [4, null, undefined],
+    ]);
+    expect([core.buttons, core.opened, core.crashes, core.tunnels]).toEqual([[[1, 0xff01, 0x10], [2, 0xff01, 0x10]], ['com.apple.Preferences'], 0, 1]);
+    const before = live.count('video');
+    await live.until(() => live.count('video') > before + 5);
+    live.child.stdin.end();
+    expect(await live.exited).toBe(0);
+    expect(core.actions).toEqual(['start video', 'mediastreamstop']);
+  });
+
+  it('says when it has no such connection', async () => {
+    const live = start();
+    await live.until(() => live.count('frame') > 0);
+    live.send({ cmd: 'control', id: 7, request: { do: 'app_switcher' } });
+    await live.until(() => live.messages.some((m) => m.type === 'status' && m.status.event === 'control' && m.status.id === 7 && m.status.ok === null));
+    live.child.stdin.end();
+    await live.exited;
+  });
+
   it.each(['sideways', 'refused'])('shows WebDriverAgent’s pictures when the video is %s, and keeps the sound', async (why) => {
     const core = new FakeCoreDevice();
     if (why === 'sideways') core.orientation = 'rot90';

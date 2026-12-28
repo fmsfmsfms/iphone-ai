@@ -101,14 +101,19 @@ export class RemoteXpc {
     this.tcp.onClose(listener);
   }
 
-  send(body: XpcDict): void {
-    this.write(ASK, encodeMessage(FLAG.always | FLAG.data | FLAG.wantsReply, this.messageId++, body));
+  /**
+   * Sends without wanting an answer. That must be said: a service that gets a
+   * message marked “answer wanted” and does not answer it is ended by iOS
+   * (seen with the touch service dtuhidd on iOS 27.3.1).
+   */
+  send(body: XpcDict, flags = 0): void {
+    this.write(ASK, encodeMessage(FLAG.always | FLAG.data | flags, this.messageId++, body));
   }
 
   /** Sends and waits for the next message with a body. Nothing pairs answers with questions, so one at a time. */
   async ask(body: XpcDict, timeoutMs: number): Promise<{ [key: string]: XpcAnswer }> {
     this.queue.length = 0;
-    this.send(body);
+    this.send(body, FLAG.wantsReply);
     return this.message(timeoutMs);
   }
 

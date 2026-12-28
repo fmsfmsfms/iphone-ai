@@ -36,6 +36,87 @@ test.beforeEach(async ({ page }) => {
   await expect(viewerImage(page)).toBeVisible();
 });
 
+test('the panels beside the phone can be hidden, stay hidden, and come back as wide as before', async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 850 });
+  const widthOf = (id: string) => page.locator(`[data-panel][id="${id}"]`).evaluate((el) => Math.round(el.getBoundingClientRect().width));
+  const press = (name: string) => page.getByRole('button', { name, exact: true }).click();
+  // Not the default width: one that the user dragged.
+  const before = await widthOf('device');
+  const separator = (await page.getByRole('separator').first().boundingBox())!;
+  await page.mouse.move(separator.x, 400);
+  await page.mouse.down();
+  await page.mouse.move(separator.x + 60, 400, { steps: 5 });
+  await page.mouse.up();
+  const [device, assistant, viewer] = await Promise.all([widthOf('device'), widthOf('assistant'), widthOf('viewer')]);
+  expect(device).toBeGreaterThan(before + 40);
+
+  await press('Hide the device panel');
+  await press('Hide the assistant panel');
+  await expect.poll(() => widthOf('device')).toBe(0);
+  await expect.poll(() => widthOf('assistant')).toBe(0);
+  expect(await widthOf('viewer')).toBeGreaterThanOrEqual(viewer + device + assistant - 2);
+  await expect(page.locator('[data-panel][id="device"] [inert]')).toHaveCount(1); // Tab does not go there
+  await expect(viewerImage(page)).toBeVisible();
+
+  await page.waitForTimeout(400); // the layout is saved
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Show the device panel' })).toBeVisible();
+  expect([await widthOf('device'), await widthOf('assistant')]).toEqual([0, 0]);
+
+  await press('Show the assistant panel');
+  await expect.poll(async () => Math.abs((await widthOf('assistant')) - assistant)).toBeLessThanOrEqual(2);
+  await page.keyboard.press('['); // the same by keyboard
+  await expect.poll(async () => Math.abs((await widthOf('device')) - device)).toBeLessThanOrEqual(2);
+  await expect(page.locator('[data-panel] [inert]')).toHaveCount(0);
+  await page.keyboard.press(']');
+  await expect.poll(() => widthOf('assistant')).toBe(0);
+});
+
+test('the Phone page: only the phone, with controls below that can be hidden', async ({ page }) => {
+  await page.getByRole('navigation').getByRole('button', { name: 'Phone', exact: true }).click();
+  const phone = page.getByRole('region', { name: 'Phone' });
+  const controls = page.getByRole('group', { name: 'Phone controls' });
+  await expect(viewerImage(page)).toBeVisible();
+  await expect(page.locator('[data-panel]')).toHaveCount(0);
+  // Manual control is off: it can be turned on right here.
+  await expect(controls.getByRole('button', { name: 'Home' }).last()).toBeDisabled();
+  const starts = mockStarts();
+  await phone.getByRole('button', { name: 'Turn on manual control' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Turn on' }).click();
+  await waitForRestartAfter(page, starts);
+  await expect(controls.getByRole('button', { name: 'Home' })).toBeEnabled();
+
+  const pressed = async (name: string, tool: string) => {
+    const mark = readCalls().length;
+    await controls.getByRole('button', { name }).click();
+    return waitForCall((c) => c.name === tool, { since: mark, message: `${name}: no ${tool}` });
+  };
+  await pressed('App Switcher', 'press_app_switcher');
+  await pressed('Home', 'press_home');
+  // Down is further down: the finger goes up.
+  const swipe = (await pressed('Scroll down', 'swipe')).args as { from_y: number; to_y: number };
+  expect(swipe.to_y).toBeLessThan(swipe.from_y);
+
+  await controls.getByRole('button', { name: 'Open an app' }).click();
+  await expect(page.getByPlaceholder('e.g. Settings')).toBeFocused();
+  const mark = readCalls().length;
+  await page.keyboard.type('Settings');
+  await page.keyboard.press('Enter');
+  expect((await waitForCall((c) => c.name === 'launch_app', { since: mark })).args.name).toBe('Settings');
+  await expect(page.getByPlaceholder('e.g. Settings')).toHaveCount(0);
+
+  // Without the controls the phone is bigger, also after a restart.
+  const heightOf = async () => (await page.locator('.phone-screen').boundingBox())!.height;
+  const small = await heightOf();
+  await page.getByRole('button', { name: 'Hide the controls' }).click();
+  await expect(controls).toHaveCount(0);
+  await expect.poll(heightOf).toBeGreaterThan(small + 30);
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Show the controls' })).toBeVisible();
+  await page.keyboard.press('t'); // brings them back, ready to type
+  await expect(page.getByPlaceholder('Type into the focused field…')).toBeFocused();
+});
+
 test('the viewer shows real frames with honest polling numbers, and a click taps the phone', async ({ page }) => {
   // Frames are the mock's real PNGs at the 2× backing scale of a 410×898 pt window.
   await expect.poll(() => frameNaturalSize(page)).toEqual({ width: 820, height: 1796 });

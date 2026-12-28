@@ -8,6 +8,12 @@
 - **Texts can be missing or too many.** iOS says what is visible, and is sometimes wrong. Under a
   see-through toolbar (Settings on iOS 27) iPhone AI goes by position instead, which can also
   list a text that something else covers. The picture is always right.
+- **New in 0.18.0 and only tested on the simulated iPhone:** the App Switcher key, opening apps
+  directly, and scrolling with the wheel, the arrow keys and the Scroll buttons. Only the list of
+  apps was read from a real iPhone. The iPhone does not confirm the App Switcher key.
+- **The iPhone's own screen cannot be turned off while it is shown on the PC**, and iPhone AI cannot
+  switch a folding iPhone to its inner display. No service for either is known to us. Locking the
+  iPhone turns its screen off, but then it shows the Lock Screen when it wakes.
 - **Home does nothing when a Home Screen page is already shown**; it does not go to the first page.
 - **Not available over USB:** scrolling until a text is found, and opening a URL.
 - **Typing goes to whatever field is active**; iPhone AI cannot tell whether there is one.
@@ -24,6 +30,9 @@
 - **Smooth video and sound need iOS 27.** Otherwise, and whenever the screen is turned sideways
   (also the inner display of a folding iPhone), the picture comes from WebDriverAgent at about 6
   pictures per second.
+- **Sometimes the iPhone refuses its video for a while** (error 9022, seen three times on a real iPhone,
+  for 1 to 12 minutes; cause unknown). The slower pictures are shown meanwhile, and the video comes
+  back by itself.
 - **Apps that use the camera or the microphone:** the video cannot start while they do, and they
   cannot record while it runs.
 - **In a browser (not in the Windows app) the sound starts after the first click or key press** in the page; until then the
@@ -33,13 +42,15 @@
 - **Node.js sometimes crashes on the tested PC** (Node 24.15.0, Windows preview build 26300) about
   0.2 s after a process that uses the network has started: 17 of 1152 starts under full load, also
   with a 20-line program without any of our code. iPhone AI restarts the two processes it starts.
-- **Live touch is only tested on the simulated iPhone so far.** The iPhone does not confirm
-  touches, so iPhone AI cannot tell when one had no effect; the activity log shows what was sent.
-  It is one finger (no pinch). If the helper process is ended by force while a finger is down,
-  nobody lifts it; what iOS does then is not known.
+- **Live touch: in 0.17.0 iOS ended its touch service after most touches**, so the next ones took
+  the slow way for up to 10 s. The cause is fixed in 0.18.0, so far tested only on the simulated
+  iPhone. The iPhone does not confirm touches, so iPhone AI cannot tell when one had no effect; the
+  activity log shows what was sent. It is one finger (no pinch). If the helper process is ended by
+  force while a finger is down, nobody lifts it; what iOS does then is not known.
 - **Without the smooth video, a touch is sent when you let go**, not while you move (also in Long
-  press and Double tap mode): WebDriverAgent takes only complete gestures. A tap then takes about 0.4 s and a page swipe about 0.7 s, of which about 0.3 s are
-  spent inside iOS's own test tools. Up to three touches in a row are kept and sent one by one.
+  press and Double tap mode): WebDriverAgent takes only complete gestures. A tap then takes about
+  0.4 s and a page swipe about 0.7 s, of which about 0.3 s are spent inside iOS's own test tools. Up
+  to three touches in a row are kept and sent one by one.
 - **Texts come from the app in front**, so the status bar and system pop-ups may be missing.
 - Many texts in the UI still speak of the Mac, Mirroir and iPhone Mirroring.
 

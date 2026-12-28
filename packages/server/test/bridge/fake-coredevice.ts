@@ -11,7 +11,7 @@ import { encodeMessage, FLAG, XpcReader, type XpcAnswer, type XpcDict } from '..
 const HOST = 'fd00:1::2';
 const PHONE = 'fd00:1::1';
 const TUNNEL_PORT = 50100;
-const PORTS = { directory: 58783, display: 50001, info: 50002, touch: 50003 };
+const PORTS = { directory: 58783, display: 50001, info: 50002, touch: 50003, apps: 50004 };
 /** VPS, SPS and PPS as far as anything reads them: main profile, level 5.0. */
 const HEADERS = ['4001ffff', '420101016000000300b00000030000030096a0', '4401c0'].map((h) => Buffer.from(h, 'hex'));
 /** What the iPhone adds to the end of every slice. */
@@ -20,6 +20,7 @@ const SILENCE = Buffer.from('00683400', 'hex');
 
 type Dict = { [key: string]: XpcAnswer };
 interface Stream {
+  link: Socket;
   type: 'video' | 'audio';
   hostPort: number;
   port: number;
@@ -43,6 +44,13 @@ export class FakeCoreDevice {
   /** The touches that counted: phase, x, y, edge, display. Without the video the iPhone drops them. */
   readonly touches: number[][] = [];
   droppedTouches = 0;
+  /** Times the touch service was ended by iOS: it got a message that wanted an answer. */
+  crashes = 0;
+  /** Buttons pressed: state, usage page, usage code. */
+  readonly buttons: number[][] = [];
+  /** Installed apps; null: the iPhone has no service for them. */
+  apps: { name: string; bundleIdentifier: string }[] | null = null;
+  readonly opened: string[] = [];
   /** Loses the next packets from the host. */
   lose = 0;
   readonly streams = new Map<number, Stream>();
@@ -60,14 +68,20 @@ export class FakeCoreDevice {
     return null;
   }
 
+  tunnels = 0;
   attach(socket: Socket): void {
+    this.tunnels += 1;
     this.link = socket;
     const connections = new Map<number, Connection>();
     let data = Buffer.alloc(0);
     let greeted = false;
     socket.on('close', () => {
-      for (const stream of this.streams.values()) clearInterval(stream.timer);
-      this.streams.clear();
+      // Other tunnels to the same iPhone, and their streams, go on.
+      for (const [port, stream] of this.streams) {
+        if (stream.link !== socket) continue;
+        clearInterval(stream.timer);
+        this.streams.delete(port);
+      }
     });
     socket.on('data', (chunk: Buffer) => {
       data = Buffer.concat([data, chunk]);
@@ -93,7 +107,7 @@ export class FakeCoreDevice {
         if (packet[6] === 17) this.onReport(segment);
         else {
           const port = segment.readUInt16BE(0);
-          if (segment[13]! & 2) connections.set(port, new Connection(this, port, segment.readUInt16BE(2)));
+          if (segment[13]! & 2) connections.set(port, new Connection(this, port, segment.readUInt16BE(2), socket));
           connections.get(port)?.receive(segment);
         }
       }
@@ -107,7 +121,7 @@ export class FakeCoreDevice {
     if (stream && datagram.length >= 8 + 32 + 12 && datagram[8 + 32 + 1] === 206) stream.key = true;
   }
 
-  send(protocol: number, segment: Buffer, checksumAt: number): void {
+  send(link: Socket, protocol: number, segment: Buffer, checksumAt: number): void {
     const packet = Buffer.alloc(40 + segment.length);
     packet[0] = 0x60;
     packet.writeUInt16BE(segment.length, 4);
@@ -116,14 +130,27 @@ export class FakeCoreDevice {
     parseIpv6(HOST).copy(packet, 24);
     segment.copy(packet, 40);
     packet.writeUInt16BE(~checksum(packet) & 0xffff, 40 + checksumAt);
-    this.link?.write(packet);
+    if (link.writable) link.write(packet);
   }
 
   /** The services' answers. */
-  handle(port: number, body: Dict): XpcDict | null {
+  handle(port: number, body: Dict, link: Socket = this.link!): XpcDict | null {
     if (port === PORTS.info) {
       const display = (displayId: number, size: number[], active: boolean, currentOrientation: string) => ({ displayId, active, external: false, pointScale: 3, currentMode: { size }, currentOrientation });
       return { 'CoreDevice.output': { displays: [display(2, [1878, 2670], false, 'rot0'), display(1, [1206, 2622], true, this.orientation)] } };
+    }
+    if (port === PORTS.touch && body.messageType === 'IndigoButtonEvent') {
+      const { state, usagePage, usageCode } = body.payload as { state: number; usagePage: number; usageCode: number };
+      if (body.featureIdentifier === 'com.apple.coredevice.feature.remote.hid.button') this.buttons.push([state, usagePage, usageCode]);
+      return null;
+    }
+    if (port === PORTS.apps) {
+      const asked = body['CoreDevice.input'] as { includeContainerPaths?: boolean; applicationSpecifier?: { bundleIdentifier: { _0: string } }; options?: { terminateExisting: boolean } };
+      if (body['CoreDevice.featureIdentifier'] === 'com.apple.coredevice.feature.listapps') return asked.includeContainerPaths === false ? { 'CoreDevice.output': this.apps } : { 'CoreDevice.error': { code: 4865 } };
+      const id = asked.applicationSpecifier!.bundleIdentifier._0;
+      if (asked.options?.terminateExisting !== false || !this.apps!.some((app) => app.bundleIdentifier === id)) return { 'CoreDevice.error': { code: 10002 } };
+      this.opened.push(id);
+      return { 'CoreDevice.output': { processToken: { processIdentifier: 77 } } };
     }
     if (port === PORTS.touch) {
       const { pointOne, eventType, edge, target } = body.payload as { pointOne: { x: number; y: number }; eventType: number; edge: number; target: number };
@@ -142,7 +169,7 @@ export class FakeCoreDevice {
     }
     const type = input.type as 'video' | 'audio';
     if (this.refuse === type) return { 'CoreDevice.error': { code: 32016 } };
-    const stream: Stream = { type, hostPort: Number(input.receiverPort), port: this.nextPort++, sequence: 65530, time: 0, key: true, timer: setInterval(() => this.tick(stream), 20) };
+    const stream: Stream = { link, type, hostPort: Number(input.receiverPort), port: this.nextPort++, sequence: 65530, time: 0, key: true, timer: setInterval(() => this.tick(stream), 20) };
     this.streams.set(stream.port, stream);
     return { 'CoreDevice.output': { connection: { streamConfig: { LocalSSRC: 7 }, sender: { port: stream.port } } } };
   }
@@ -177,11 +204,11 @@ export class FakeCoreDevice {
     datagram.writeUInt16BE(stream.port, 0);
     datagram.writeUInt16BE(stream.hostPort, 2);
     datagram.writeUInt16BE(datagram.length, 4);
-    this.send(17, datagram, 6);
+    this.send(stream.link, 17, datagram, 6);
   }
 
   directory(): XpcDict {
-    const services = { 'com.apple.coredevice.deviceinfo': PORTS.info, ...(this.withDisplay ? { 'com.apple.coredevice.displayservice': PORTS.display } : {}), ...(this.withTouch ? { 'com.apple.coredevice.hid.indigo': PORTS.touch } : {}) };
+    const services = { 'com.apple.coredevice.deviceinfo': PORTS.info, ...(this.withDisplay ? { 'com.apple.coredevice.displayservice': PORTS.display } : {}), ...(this.withTouch ? { 'com.apple.coredevice.hid.indigo': PORTS.touch } : {}), ...(this.apps ? { 'com.apple.coredevice.appservice': PORTS.apps } : {}) };
     return { MessageType: 'Handshake', Properties: { UniqueDeviceID: 'x' }, Services: Object.fromEntries(Object.entries(services).map(([name, port]) => [name, { Port: String(port) }])) };
   }
 }
@@ -206,6 +233,7 @@ class Connection {
     private readonly phone: FakeCoreDevice,
     private readonly hostPort: number,
     private readonly port: number,
+    private readonly link: Socket,
   ) {}
 
   receive(segment: Buffer): void {
@@ -234,7 +262,7 @@ class Connection {
     head[12] = 0x50;
     head[13] = flags;
     head.writeUInt16BE(4000, 14); // a small window: long requests must wait for it
-    this.phone.send(6, Buffer.concat([head, payload]), 16);
+    this.phone.send(this.link, 6, Buffer.concat([head, payload]), 16);
     this.sent += payload.length;
   }
 
@@ -253,8 +281,14 @@ class Connection {
       this.data = this.data.subarray(9 + length);
       if (type !== 0) continue;
       for (const message of this.readers.get(stream)?.push(payload) ?? []) {
+        if (message.flags & FLAG.data && message.flags & FLAG.wantsReply && this.port === PORTS.touch) {
+          this.phone.handle(this.port, message.body ?? {}, this.link);
+          this.phone.crashes += 1;
+          this.segment(20);
+          return;
+        }
         if (message.flags & FLAG.data) {
-          const answer = this.phone.handle(this.port, message.body ?? {});
+          const answer = this.phone.handle(this.port, message.body ?? {}, this.link);
           if (answer) this.frame(0, 3, encodeMessage(FLAG.always | FLAG.data, message.id, answer));
         } else {
           this.frame(0, stream, encodeMessage(FLAG.always, 0, message.body ? {} : null));

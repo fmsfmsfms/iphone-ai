@@ -6,8 +6,11 @@ import { useCallback, useState } from 'react';
 import type { DeviceAction, LiveTouchRefusal } from '@iphone-ai/shared';
 
 import { api, ApiError } from '../../lib/api';
+import { flickAction, type FlickDirection } from '../../lib/gestures';
 import { t } from '../../lib/i18n';
-import { captureScreen, notify, notifyError, refreshConnection, restartMcp } from '../../state/store';
+import { liveScreen } from '../../lib/live-screen';
+import { PhoneScroll, type ScrollDirection } from '../../lib/phone-scroll';
+import { appStore, captureScreen, notify, notifyError, refreshConnection, restartMcp } from '../../state/store';
 
 /** POST /api/screen/capture with toasts on failure. Returns true on success. */
 export async function refreshScreen(options: { resume?: boolean } = {}): Promise<boolean> {
@@ -95,5 +98,31 @@ export async function sendManualAction(action: DeviceAction, context: { geometry
     }
     notifyError(t('control.actionError'), err);
     return null;
+  }
+}
+
+/** The finger that scrolls: there is one, whether an arrow or the wheel moves it. */
+export const phoneScroll = new PhoneScroll((point, geometryId, onEnd) => liveScreen.startTouch(point, geometryId, onEnd), reportTouchRefusal);
+
+const FINGER: Record<ScrollDirection, FlickDirection> = { up: 'down', down: 'up', left: 'right', right: 'left' };
+let swiping = false;
+
+/** Scrolls by a page: with a live finger when the picture takes one, otherwise with one finished swipe. */
+export async function scrollScreen(direction: ScrollDirection): Promise<void> {
+  const live = liveScreen.getState();
+  const meta = live.flowing ? live.view?.meta : undefined;
+  if (meta?.touch && meta.geometry) {
+    const { widthPt, heightPt, geometryId } = meta.geometry;
+    if (phoneScroll.page(direction, { width: widthPt, height: heightPt, geometryId })) return;
+  }
+  const { status, frame } = appStore.getState();
+  const geometry = status?.mirroring.geometry;
+  const action = flickAction(FINGER[direction], geometry ? { width: geometry.widthPt, height: geometry.heightPt } : null);
+  if (!action || swiping) return;
+  swiping = true;
+  try {
+    await sendManualAction(action, { geometryId: geometry?.geometryId ?? null, frameSeq: frame?.seq ?? null });
+  } finally {
+    swiping = false;
   }
 }

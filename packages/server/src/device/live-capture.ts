@@ -24,7 +24,9 @@
 //                     iPhone takes live touches
 //   type 0x04 SOUND   16-bit stereo samples at 48 kHz
 // stdin: {"cmd":"media","picture":"video"|"jpeg"|"none","sound":bool}, {"cmd":"key"},
-// {"cmd":"touch","phase":"down"|"move"|"up","x":…,"y":…} (points; device/live-touch.ts).
+// {"cmd":"touch","phase":"down"|"move"|"up","x":…,"y":…} (points; device/live-touch.ts),
+// {"cmd":"control","id":…,"request":…} (bridge/coredevice/control.ts), answered by the
+// status {"event":"control","id":…,"ok":bool|null,"message":…}.
 // It then also runs without a viewer while a client plays the sound.
 //
 // Lifecycle: the helper runs while a viewer is visible or an AI task /
@@ -78,6 +80,7 @@ import {
   type WindowGeometry,
 } from '@iphone-ai/shared';
 
+import type { ControlRequest } from '../bridge/coredevice/control.js';
 import type { EventHub } from '../core/events.js';
 import type { Logger } from '../core/logger.js';
 import type { SettingsStore } from '../core/settings-store.js';
@@ -104,10 +107,13 @@ const STDERR_LINES_PER_MINUTE = 20;
 
 // ───────────────────────────── wire protocol ─────────────────────────────
 
-export type HelperStatusEvent = 'waiting' | 'started' | 'window' | 'error' | 'stopped';
+export type HelperStatusEvent = 'waiting' | 'started' | 'window' | 'error' | 'stopped' | 'control';
 
 export interface HelperStatus {
   event: HelperStatusEvent;
+  /** Of a `control` answer; ok null: nothing was sent. */
+  id?: number;
+  ok?: boolean | null;
   message?: string;
   code?: 'permission' | 'no_window' | 'stream_failed' | string;
   ptW?: number;
@@ -146,7 +152,7 @@ export class HelperProtocolError extends Error {
   }
 }
 
-const STATUS_EVENTS = new Set<HelperStatusEvent>(['waiting', 'started', 'window', 'error', 'stopped']);
+const STATUS_EVENTS = new Set<HelperStatusEvent>(['waiting', 'started', 'window', 'error', 'stopped', 'control']);
 
 function positiveInt(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0;
@@ -468,6 +474,8 @@ type StopReason = 'idle' | 'disabled' | 'shutdown' | 'conflict-probe' | 'stall' 
 /** Stops that are failures: the helper is restarted with backoff while it is still needed. */
 const RETRY_REASONS = new Set<StopReason>(['stall', 'protocol', 'startup-timeout', 'stuck', 'error']);
 
+const CONTROL_TIMEOUT_MS = 10_000;
+
 interface HelperSession {
   id: number;
   child: ChildProcess;
@@ -512,6 +520,8 @@ interface ConflictProbe {
 }
 
 export class LiveCapture extends EventEmitter {
+  private controlCount = 0;
+  private readonly controls = new Map<number, { timer: NodeJS.Timeout; resolve: (answer: { ok: boolean; text: string } | null) => void }>();
   private readonly device: LiveCaptureDevice;
   private readonly settings: SettingsStore;
   private readonly hub: EventHub;
@@ -675,6 +685,27 @@ export class LiveCapture extends EventEmitter {
     if (phase === 'down' && !(this.latestFrame?.meta.touch && this.isDelivering())) return false;
     const round = (n: number) => Math.round(n * 100) / 100;
     return this.command({ cmd: 'touch', phase, x: round(point.x), y: round(point.y) });
+  }
+
+  /**
+   * The App Switcher and opening an app, over the connection that brings the
+   * video. Null when there is none: nothing was sent, the bridge does it.
+   */
+  control(request: ControlRequest): Promise<{ ok: boolean; text: string } | null> {
+    const id = ++this.controlCount;
+    if (!this.command({ cmd: 'control', id, request })) return Promise.resolve(null);
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => this.answerControl(id, { ok: false, text: 'The iPhone did not answer in time.' }), CONTROL_TIMEOUT_MS);
+      this.controls.set(id, { timer, resolve });
+    });
+  }
+
+  private answerControl(id: number, answer: { ok: boolean; text: string } | null): void {
+    const waiting = this.controls.get(id);
+    if (!waiting) return;
+    clearTimeout(waiting.timer);
+    this.controls.delete(id);
+    waiting.resolve(answer);
   }
 
   private get soundWanted(): boolean {
@@ -1122,6 +1153,7 @@ export class LiveCapture extends EventEmitter {
     session.timers = [];
     if (this.session !== session) return;
     this.session = null;
+    for (const id of [...this.controls.keys()]) this.answerControl(id, { ok: false, text: 'The connection to the iPhone was lost.' });
     const now = Date.now();
     const healthy = session.firstFrameAt !== null && now - session.firstFrameAt >= HEALTHY_SESSION_MS;
     if (healthy) this.failures = 0;
@@ -1191,6 +1223,9 @@ export class LiveCapture extends EventEmitter {
 
   private onStatus(session: HelperSession, status: HelperStatus): void {
     switch (status.event) {
+      case 'control':
+        this.answerControl(status.id ?? 0, typeof status.ok === 'boolean' ? { ok: status.ok, text: status.message ?? '' } : null);
+        return;
       case 'waiting': {
         if (session.phase !== 'waiting') {
           this.log.info('Live capture waiting for the iPhone Mirroring window', { message: status.message ?? null });

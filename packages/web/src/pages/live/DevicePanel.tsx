@@ -1,33 +1,22 @@
 // Left panel of Live Control: connection facts, honest stream numbers,
 // permissions, the manual-control switch and manual input buttons.
 
-import {
-  ArrowDown,
-  ArrowLeft,
-  ArrowRight,
-  ArrowUp,
-  ArrowUturnCcwLeft,
-  House,
-  Layers,
-  Magnifier,
-  PaperPlane,
-  SquareArticle,
-} from '@gravity-ui/icons';
-import type { DeviceAction } from '@iphone-ai/shared';
-import { Button, Description, Input, Label, Switch, TextField, Tooltip } from '@heroui/react';
-import { useState, type ReactNode, type RefObject } from 'react';
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp } from '@gravity-ui/icons';
+import { Button, Description, Label, Switch, Tooltip } from '@heroui/react';
+import type { ReactNode, RefObject } from 'react';
 
 import { IconButton } from '../../components/IconButton';
 import { KbdHint } from '../../components/KbdHint';
 import { KeyValueList } from '../../components/KeyValue';
 import { Section } from '../../components/Panel';
 import { PermissionBanner } from '../../components/PermissionBanner';
-import { sendManualAction } from '../../components/phone/phone-actions';
+import { scrollScreen } from '../../components/phone/phone-actions';
 import { StatusChip } from '../../components/StatusChip';
-import { liveErrorText, manualInputAvailability, mcpChip, mirroringChip, missingPermissions } from '../../lib/device-state';
+import { liveErrorText, mcpChip, mirroringChip, missingPermissions } from '../../lib/device-state';
 import { useI18n } from '../../lib/i18n';
 import { useLiveScreen } from '../../lib/live-screen';
-import { useActiveRun, useActiveTask, useAppStore } from '../../state/store';
+import { useAppStore } from '../../state/store';
+import { NAV_BUTTONS, OpenAppForm, SCROLL_BUTTONS, TypeTextForm, usePhoneControls } from './phone-controls';
 import type { useManualControl } from './useManualControl';
 
 type ManualControl = ReturnType<typeof useManualControl>;
@@ -87,36 +76,17 @@ const KEYS: { key: string; labelKey: string; display: ReactNode }[] = [
   { key: 'right', labelKey: 'live.keys.right', display: <ArrowRight /> },
 ];
 
+const ARROWS = new Set(['left', 'up', 'down', 'right']);
+
 export function DevicePanel({ manual, typeFieldRef }: DevicePanelProps) {
   const { t, formatNumber } = useI18n();
   const status = useAppStore((s) => s.status);
   const settings = useAppStore((s) => s.settings);
-  const session = useAppStore((s) => s.session);
   const stream = useAppStore((s) => s.stream);
-  const usb = status?.server.usb === true;
   const frame = useAppStore((s) => s.frame);
   const live = useLiveScreen();
-  const activeTask = useActiveTask();
-  const activeRun = useActiveRun();
-  const [pending, setPending] = useState<string | null>(null);
-  const [appName, setAppName] = useState('');
-  const [text, setText] = useState('');
-
-  const availability = manualInputAvailability({ status, settings, session, activeTask, activeRun });
-  const reason = availability.allowed ? null : t(availability.reasonKey ?? 'input.reason.loading');
-
-  const send = async (id: string, action: DeviceAction): Promise<boolean> => {
-    setPending(id);
-    try {
-      const result = await sendManualAction(action, {
-        geometryId: status?.mirroring.geometry?.geometryId ?? null,
-        frameSeq: frame?.seq ?? null,
-      });
-      return Boolean(result?.ok);
-    } finally {
-      setPending(null);
-    }
-  };
+  const controls = usePhoneControls();
+  const { usb, reason, pending, send } = controls;
 
   const geometry = status?.mirroring.geometry ?? null;
   const mcp = mcpChip(status?.server.state);
@@ -136,17 +106,6 @@ export function DevicePanel({ manual, typeFieldRef }: DevicePanelProps) {
       : stream?.liveAvailable === false
         ? t('live.device.liveUnavailable')
         : t('live.device.liveInactive');
-
-  const launch = async () => {
-    const name = appName.trim();
-    if (!name) return;
-    if (await send('launch', { kind: 'launch_app', name })) setAppName('');
-  };
-
-  const typeText = async () => {
-    if (!text) return;
-    if (await send('type', { kind: 'type_text', text })) setText('');
-  };
 
   return (
     <div className="app-scroll flex h-full flex-col gap-6 p-4" aria-label={t('live.panel.device')}>
@@ -256,50 +215,33 @@ export function DevicePanel({ manual, typeFieldRef }: DevicePanelProps) {
 
       <Section title={t('live.nav.title')}>
         <div className="grid grid-cols-2 gap-1.5">
-          <ActionButton label={t('live.nav.home')} hint={t('live.nav.homeHint')} icon={<House />} disabledReason={reason} pending={pending === 'home'} onPress={() => void send('home', { kind: 'press_home' })} />
-          <ActionButton
-            label={t('live.nav.back')}
-            hint={t('live.nav.backHint')}
-            icon={<ArrowUturnCcwLeft className="rtl:-scale-x-100" />}
-            disabledReason={reason}
-            pending={pending === 'back'}
-            onPress={() => void send('back', { kind: 'press_back' })}
-          />
-          <ActionButton
-            label={t('live.nav.appSwitcher')}
-            hint={t('live.nav.appSwitcherHint')}
-            icon={<Layers />}
-            disabledReason={reason}
-            pending={pending === 'switcher'}
-            onPress={() => void send('switcher', { kind: 'press_app_switcher' })}
-          />
-          <ActionButton
-            label={t('live.nav.spotlight')}
-            hint={t('live.nav.spotlightHint')}
-            icon={<Magnifier />}
-            disabledReason={reason}
-            pending={pending === 'spotlight'}
-            onPress={() => void send('spotlight', { kind: 'spotlight' })}
-          />
+          {NAV_BUTTONS.map((b) => (
+            <ActionButton key={b.id} label={t(b.labelKey)} hint={t(b.hintKey)} icon={b.icon} disabledReason={reason} pending={pending === b.id} onPress={() => void send(b.id, b.action)} />
+          ))}
         </div>
       </Section>
 
-      <Section title={t('live.app.title')} description={t('live.app.hint')}>
-        <form
-          className="flex items-end gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void launch();
-          }}
-        >
-          <TextField value={appName} onChange={setAppName} isDisabled={Boolean(reason)} className="min-w-0 flex-1" aria-label={t('live.app.label')}>
-            <Input variant="secondary" placeholder={t('live.app.placeholder')} maxLength={120} />
-          </TextField>
-          <Button type="submit" size="sm" variant="secondary" className="h-9" isDisabled={Boolean(reason) || !appName.trim()} isPending={pending === 'launch'}>
-            <SquareArticle className="size-3.5" />
-            {t('live.app.open')}
-          </Button>
-        </form>
+      {usb ? (
+        <Section title={t('live.scroll.title')} description={t('live.scroll.hint')}>
+          <div dir="ltr" className="grid grid-cols-4 gap-1.5">
+            {SCROLL_BUTTONS.map((b) => (
+              <IconButton
+                key={b.direction}
+                label={t(b.labelKey)}
+                icon={b.icon}
+                variant="secondary"
+                isDisabled={Boolean(reason)}
+                disabledReason={reason}
+                onPress={() => void scrollScreen(b.direction)}
+                className="h-9 w-full rounded-xl"
+              />
+            ))}
+          </div>
+        </Section>
+      ) : null}
+
+      <Section title={t('live.app.title')} description={t(usb ? 'live.app.hintUsb' : 'live.app.hint')}>
+        <OpenAppForm controls={controls} />
       </Section>
 
       <Section
@@ -314,23 +256,10 @@ export function DevicePanel({ manual, typeFieldRef }: DevicePanelProps) {
           </Tooltip>
         }
       >
-        <form
-          className="flex items-end gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void typeText();
-          }}
-        >
-          <TextField value={text} onChange={setText} isDisabled={Boolean(reason)} className="min-w-0 flex-1" aria-label={t('live.type.label')}>
-            <Input ref={typeFieldRef} variant="secondary" placeholder={t('live.type.placeholder')} maxLength={2000} autoComplete="off" spellCheck={false} />
-          </TextField>
-          <Button type="submit" size="sm" variant="primary" className="h-9" isDisabled={Boolean(reason) || !text} isPending={pending === 'type'}>
-            <PaperPlane className="size-3.5 rtl:-scale-x-100" />
-            {t('live.type.send')}
-          </Button>
-        </form>
+        <TypeTextForm controls={controls} fieldRef={typeFieldRef} />
         <div className="flex flex-wrap gap-1" role="group" aria-label={t('live.keys.title')}>
-          {KEYS.map((k) => (
+          {/* Over USB the arrows would only move the cursor in a text field; scrolling has its own buttons. */}
+          {KEYS.filter((k) => !usb || !ARROWS.has(k.key)).map((k) => (
             <IconButton
               key={k.key}
               label={t(k.labelKey)}

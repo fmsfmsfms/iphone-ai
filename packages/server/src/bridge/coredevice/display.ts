@@ -81,7 +81,7 @@ function mediaBlob(kind: 'video' | 'audio', ssrc: number, audioFormats: number):
 }
 
 /** A binary property list holding one flat dictionary. */
-function binaryPlist(entries: Record<string, string | number | Buffer>): Buffer {
+export function binaryPlist(entries: Record<string, string | number | Buffer>): Buffer {
   const length = (type: number, n: number) => (n < 15 ? Buffer.from([type | n]) : n < 256 ? Buffer.from([type | 15, 0x10, n]) : Buffer.from([type | 15, 0x11, n >> 8, n & 255]));
   const object = (v: string | number | Buffer) =>
     typeof v === 'number' ? Buffer.from([0x10, v]) : typeof v === 'string' ? Buffer.concat([length(0x50, v.length), Buffer.from(v, 'latin1')]) : Buffer.concat([length(0x40, v.length), v]);
@@ -131,7 +131,8 @@ export async function coreDeviceRequest(net: NetStack, port: number, feature: st
       ANSWER_TIMEOUT_MS,
     );
     const output = answer['CoreDevice.output'];
-    if (output && typeof output === 'object' && !Array.isArray(output) && !Buffer.isBuffer(output)) return output;
+    // The list of apps comes as an array: control.ts looks at it itself.
+    if (output && typeof output === 'object' && !Buffer.isBuffer(output)) return output as { [key: string]: XpcAnswer };
     const error = answer['CoreDevice.error'] as { code?: unknown } | undefined;
     throw new DisplayError('The iPhone refused the request.', typeof error?.code === 'number' ? error.code : null);
   } finally {

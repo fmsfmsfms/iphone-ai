@@ -18,6 +18,9 @@ const EDGE_PT = 20;
 /** The service must read the last message before the connection closes. */
 const CLOSE_MS = 100;
 
+/** It takes about 15 ms; a lost attempt must not cost the user seconds. */
+const OPEN_MS = 1500;
+
 export interface TouchPoint {
   /** In points, on a screen of ptW × ptH. */
   x: number;
@@ -33,7 +36,7 @@ export class PhoneTouch {
   ) {}
 
   static async open(net: NetStack, port: number, screen: { displayId: number; ptW: number; ptH: number }): Promise<PhoneTouch> {
-    return new PhoneTouch(await RemoteXpc.open(net, port), screen);
+    return new PhoneTouch(await RemoteXpc.open(net, port, OPEN_MS), screen);
   }
 
   get closed(): boolean {

@@ -28,6 +28,11 @@ export function isTypingTarget(target: EventTarget | null): boolean {
   return target.getAttribute('role') === 'textbox';
 }
 
+/** The open dialog, if any. The short messages in the corner have a dialog's role too, but do not block the page. */
+export function openDialog(): Element | null {
+  return document.querySelector('[role="dialog"], [role="alertdialog"]:not([aria-modal="false"])');
+}
+
 /** Registers a window keydown handler for the component's lifetime (handler may change freely). */
 export function useWindowKeydown(handler: (e: KeyboardEvent) => void, options: { capture?: boolean; enabled?: boolean } = {}): void {
   const ref = useRef(handler);

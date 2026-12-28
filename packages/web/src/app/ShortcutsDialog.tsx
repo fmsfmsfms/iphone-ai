@@ -5,17 +5,20 @@ import { Button, Modal } from '@heroui/react';
 
 import { KbdHint, type ShortcutKey } from '../components/KbdHint';
 import { useI18n } from '../lib/i18n';
+import { useAppStore } from '../state/store';
 
 interface ShortcutRow {
   keys: ShortcutKey[][];
   labelKey: string;
+  /** Over USB the arrow keys scroll the way the arrow points. */
+  usbLabelKey?: string;
 }
 
 const GROUPS: { titleKey: string; rows: ShortcutRow[] }[] = [
   {
     titleKey: 'shortcuts.group.global',
     rows: [
-      { keys: [['mod', '1'], ['mod', '6']], labelKey: 'shortcuts.sections' },
+      { keys: [['mod', '1'], ['mod', '7']], labelKey: 'shortcuts.sections' },
       { keys: [['mod', '.']], labelKey: 'shortcuts.stop' },
       { keys: [['escape'], ['escape']], labelKey: 'shortcuts.stopEsc' },
       { keys: [['?']], labelKey: 'shortcuts.help' },
@@ -27,9 +30,12 @@ const GROUPS: { titleKey: string; rows: ShortcutRow[] }[] = [
       { keys: [['R']], labelKey: 'shortcuts.refresh' },
       { keys: [['M']], labelKey: 'shortcuts.manual' },
       { keys: [['T']], labelKey: 'shortcuts.type' },
-      { keys: [['up']], labelKey: 'shortcuts.flickUp' },
-      { keys: [['down']], labelKey: 'shortcuts.flickDown' },
-      { keys: [['left'], ['right']], labelKey: 'shortcuts.flickSideways' },
+      { keys: [['[']], labelKey: 'shortcuts.devicePanel' },
+      { keys: [[']']], labelKey: 'shortcuts.assistantPanel' },
+      { keys: [['C']], labelKey: 'shortcuts.phoneControls' },
+      { keys: [['up']], labelKey: 'shortcuts.flickUp', usbLabelKey: 'shortcuts.scrollUp' },
+      { keys: [['down']], labelKey: 'shortcuts.flickDown', usbLabelKey: 'shortcuts.scrollDown' },
+      { keys: [['left'], ['right']], labelKey: 'shortcuts.flickSideways', usbLabelKey: 'shortcuts.scrollSideways' },
     ],
   },
   {
@@ -40,6 +46,7 @@ const GROUPS: { titleKey: string; rows: ShortcutRow[] }[] = [
 
 export function ShortcutsDialog({ isOpen, onOpenChange }: { isOpen: boolean; onOpenChange: (open: boolean) => void }) {
   const { t } = useI18n();
+  const usb = useAppStore((s) => s.status?.server.usb === true);
   return (
     <Modal.Backdrop isOpen={isOpen} onOpenChange={onOpenChange} variant="blur">
       <Modal.Container size="sm" placement="center">
@@ -58,7 +65,7 @@ export function ShortcutsDialog({ isOpen, onOpenChange }: { isOpen: boolean; onO
                 <ul className="divide-y divide-hairline rounded-xl border border-hairline">
                   {group.rows.map((row) => (
                     <li key={row.labelKey} className="flex items-center justify-between gap-4 px-3 py-2 text-[13px]">
-                      <span className="text-foreground">{t(row.labelKey)}</span>
+                      <span className="text-foreground">{t((usb && row.usbLabelKey) || row.labelKey)}</span>
                       <span className="flex shrink-0 items-center gap-1 text-xs text-muted">
                         {row.keys.map((combo, i) => (
                           <span key={i} className="flex items-center gap-1">

@@ -41,6 +41,9 @@ export function writeJson(key: string, value: unknown): void {
 export const STORAGE_KEYS = {
   sidebarCollapsed: 'iphone-ai.sidebar.collapsed',
   touchMode: 'iphone-ai.live.touchMode',
+  /** Widths (px) at which Live Control's side panels open again. */
+  livePanelWidths: 'iphone-ai.live.panelWidths',
+  phoneControlsHidden: 'iphone-ai.phone.controlsHidden',
   language: 'iphone-ai.language',
   /** Name this browser gives itself when signing in to Remote Access. */
   remoteDeviceName: 'iphone-ai.remote.deviceName',

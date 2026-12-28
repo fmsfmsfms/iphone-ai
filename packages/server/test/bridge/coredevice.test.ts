@@ -167,6 +167,9 @@ describe('the video and sound service', () => {
       await waitFor(() => core.touches.length === 3);
       expect(core.touches).toEqual([[0, 0.5, 0.5, 0, 1], [1, 0.25, 0.5, 0, 1], [2, 0, 1, 0, 1]]);
       expect(core.droppedTouches).toBe(0);
+      // A real iPhone ended the service when a message was marked “answer wanted”.
+      expect(core.crashes).toBe(0);
+      expect(m.takesTouches).toBe(true);
     });
 
     it.each([['bottom', 201, 873, 3], ['top', 201, 2, 1], ['left', 3, 437, 2], ['right', 400, 437, 4]])('from the %s edge, for the gestures of iOS', async (_name, x, y, edge) => {

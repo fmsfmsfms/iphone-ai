@@ -6,6 +6,7 @@ describe('parseHash', () => {
   it('parses every section', () => {
     expect(parseHash('#/dashboard')).toEqual({ name: 'dashboard' });
     expect(parseHash('#/live')).toEqual({ name: 'live' });
+    expect(parseHash('#/phone')).toEqual({ name: 'phone' });
     expect(parseHash('#/assistant')).toEqual({ name: 'assistant' });
     expect(parseHash('#/assistant/conv_123')).toEqual({ name: 'assistant', conversationId: 'conv_123' });
     expect(parseHash('#/automations')).toEqual({ name: 'automations' });
@@ -33,6 +34,7 @@ describe('routeToHash', () => {
     const routes: Route[] = [
       { name: 'dashboard' },
       { name: 'live' },
+      { name: 'phone' },
       { name: 'assistant' },
       { name: 'assistant', conversationId: 'a/b' },
       { name: 'automations', workflowId: 'wf_1' },

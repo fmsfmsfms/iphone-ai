@@ -5,6 +5,7 @@ import {
   ClockArrowRotateLeft,
   Gear,
   Keyboard,
+  LayoutColumns3,
   LayoutHeaderCellsLarge,
   LayoutSideContentLeft,
   Smartphone,
@@ -29,7 +30,8 @@ export interface NavItem {
 
 export const NAV_ITEMS: readonly NavItem[] = [
   { name: 'dashboard', labelKey: 'nav.dashboard', icon: <LayoutHeaderCellsLarge /> },
-  { name: 'live', labelKey: 'nav.live', icon: <Smartphone /> },
+  { name: 'live', labelKey: 'nav.live', icon: <LayoutColumns3 /> },
+  { name: 'phone', labelKey: 'nav.phone', icon: <Smartphone /> },
   { name: 'assistant', labelKey: 'nav.assistant', icon: <Sparkles /> },
   { name: 'automations', labelKey: 'nav.automations', icon: <Thunderbolt /> },
   { name: 'activity', labelKey: 'nav.activity', icon: <ClockArrowRotateLeft /> },

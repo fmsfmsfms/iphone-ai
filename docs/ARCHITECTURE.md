@@ -135,8 +135,21 @@ backend ──stdout── stream.ts ──same service and cable─┬─ CoreD
   video ends, and after 1.5 s without a report (a resting finger is reported every 250 ms). A
   touch that starts within 20 pt of an edge is marked as an edge gesture, which iOS needs for
   Home and the like. The iPhone never answers, and ignores touches without a running video.
-  Everything else (AI, workflows, buttons, keys, Long press and Double tap mode, JPEG pictures)
-  uses WebDriverAgent as before.
+  The messages must not be marked “answer wanted”: iOS ends its touch service (`dtuhidd`) for that
+  ("Attempted to send non-reply msg … on the reply channel"), and it is gone for seconds.
+  Everything else (AI, workflows, keys, Long press and Double tap mode, JPEG pictures, and the
+  buttons except those below) uses WebDriverAgent as before.
+- **Scrolling.** The mouse wheel, the arrow keys and the Scroll buttons move a live touch by
+  themselves (`packages/web/src/lib/phone-scroll.ts`) and lift it while it still moves, so that iOS
+  lets lists glide and pages feeds. Without live touch they send the page swipe.
+- **App Switcher and opening an app** (`coredevice/control.ts`) use Apple's services on iOS 27.
+  While the video runs, `DeviceController` sends the request through `LiveCapture.control` to
+  `stream.ts`, which uses the tunnel of the video; otherwise the bridge opens a tunnel for it. The
+  App Switcher is a key of Apple's keyboard, sent as a button
+  message to the `hid.indigo` service; iOS ignored WebDriverAgent's swipe for it. Apps are found by
+  name in the list from `com.apple.coredevice.appservice` and started by bundle id. The list of
+  blocked apps is checked for the typed name and again for the app that was found. When the services
+  are missing, the swipe and Spotlight are used as before.
 - The screen size comes from `/wda/screens`; `/wda/screen` takes 1–2 s on a real iPhone. For
   input, a size read in the last 3 s is used again (`RECENT_STATUS_MS`), and the bridge asks
   only whether the iPhone was turned since; if so, it refuses and nothing is sent.

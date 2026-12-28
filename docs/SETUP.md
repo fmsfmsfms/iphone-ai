@@ -62,6 +62,8 @@ SHA-256 against nodejs.org's published checksums before bundling it.
 - The center viewer shows the phone screen **live** (ScreenCaptureKit screenshots, 10 fps
   by default, up to 15) once iPhone AI has Screen Recording permission. Without it, it falls back to
   polled screenshots (≈2 fps). The panel shows the source and the measured FPS/latency.
+- The panels on both sides of the phone can be hidden with the small arrows beside it, or with
+  `[` (left) and `]` (right). iPhone AI remembers which ones you hid.
 - Turn on **Manual control** (left panel or `M`) to interact: click = tap, drag = swipe (sent
   when you release; a flick — released while still moving — pages feeds like TikTok to the
   next item in about 3 s, a drag you stop before releasing scrolls exactly that far),
@@ -70,6 +72,11 @@ SHA-256 against nodejs.org's published checksums before bundling it.
   Spotlight, Open app, and a text field for typing are in the left panel.
 - On Windows with the smooth video, the mouse is a finger on the iPhone while you hold the button:
   what you drag moves along, holding is a long press, and a swipe up from the bottom edge goes Home.
+- On Windows the mouse wheel over the phone scrolls it, and so do the arrow keys and the *Scroll*
+  buttons: ↓ is further down, or the next video. The keys work anywhere on the page, except while
+  you type in a text field.
+- **Phone** (in the left menu) shows only the iPhone, with the control buttons below it. The small
+  arrow under them, or `C`, hides them.
 - Touches are refused if the iPhone Mirroring window changed size since the frame you
   clicked on — refresh and try again.
 

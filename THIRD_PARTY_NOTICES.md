@@ -5,7 +5,7 @@ written with their help. Libraries installed through pnpm and cargo carry their 
 
 ## go-ios
 
-Parts of `packages/server/src/bridge/coredevice` (tunnel, RemoteXPC, display and touch services) follow
+Parts of `packages/server/src/bridge/coredevice` (tunnel, RemoteXPC, display, touch and app services) follow
 [go-ios](https://github.com/danielpaulus/go-ios). The Windows app can also include its program
 `ios.exe`, unchanged.
 
@@ -30,6 +30,11 @@ Parts of `packages/server/src/bridge/coredevice` (tunnel, RemoteXPC, display and
 > LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 > OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 > SOFTWARE.
+
+## ipb
+
+The code of the App Switcher key in `packages/server/src/bridge/coredevice/control.ts` was learned
+from the documentation of [ipb](https://github.com/ipbtools/ipb), MIT License. No code of it is included.
 
 ## JAAD
 

@@ -23,6 +23,7 @@ import { APP_VERSION, MIRROIR_FLICK_SPEED_PT_PER_S, RECENT_STATUS_MS } from '@ip
 
 import { STOP_NOTIFICATION } from '../mcp/stop-notification.js';
 import { checkLaunchName } from '../policy/engine.js';
+import { BLOCKED, controlOverOwnTunnel } from './coredevice/control.js';
 import { describeSource } from './describe.js';
 import { InputError, ScreenInput, typeable, type Point, type TouchStep } from './screen-input.js';
 import { isCutOff, ScreenReader, type ScreenSize } from './screen-reader.js';
@@ -384,6 +385,9 @@ const INPUT_TOOLS: Record<string, Tool> = {
     return 'Swiped back from the left edge';
   }),
   press_app_switcher: inputTool('Open the App Switcher.', 11_000, async (_args, phone, size, deadline) => {
+    const pressed = await controlOverOwnTunnel(usb, phone.device, { do: 'app_switcher' });
+    if (pressed) return pressed.text;
+    // Before iOS 27.
     const x = size.width / 2;
     await input.touch(phone.device, stroke({ x, y: size.height - 1 }, { x, y: size.height * 0.6 }, 400, 0, 700), deadline);
     return 'Swiped up from the bottom edge and held';
@@ -392,11 +396,15 @@ const INPUT_TOOLS: Record<string, Tool> = {
     await openSpotlight(phone, size, deadline);
     return 'Opened Spotlight from the Home Screen';
   }),
-  launch_app: inputTool('Open an app by name through Spotlight.', 36_000, async (args, phone, size, deadline) => {
+  launch_app: inputTool('Open an app by name.', 36_000, async (args, phone, size, deadline) => {
     const name = typeof args.name === 'string' ? args.name.trim() : '';
     // A line break or tab in the name would press a key before the name is complete.
     if (!name || typeable(name).some((c) => /\s/.test(c) && c !== ' ')) throw new InputError('That is not an app name. Nothing was sent.');
-    if (checkLaunchName(name, permissions.blockedApps)?.kind === 'blocked') throw new InputError('This app is blocked in the settings. Nothing was sent.');
+    if (checkLaunchName(name, permissions.blockedApps)?.kind === 'blocked') throw new InputError(BLOCKED);
+    const opened = await controlOverOwnTunnel(usb, phone.device, { do: 'launch_app', name, blockedApps: permissions.blockedApps });
+    if (opened?.ok) return opened.text;
+    if (opened) throw new InputError(opened.text);
+    // Before iOS 27, or a name that only Spotlight knows.
     await openSpotlight(phone, size, deadline);
     await input.type(phone.device, name, deadline);
     await wait(1000);

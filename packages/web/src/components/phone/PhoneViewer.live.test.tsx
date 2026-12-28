@@ -308,6 +308,76 @@ describe('drag gestures', () => {
       expect(log.at(-1)).toEqual(['cancel']);
     });
 
+    it('over USB the wheel and the arrow keys move a finger, from anywhere on the page', async () => {
+      const { fetch } = actionRoute();
+      const { log, start } = liveTouch();
+      act(() => appStore.setState((s) => ({ ...s, status: { ...s.status!, server: { ...s.status!.server, usb: true } } })));
+      render(<><input aria-label="other" /><PhoneViewer interactive toolbar /></>);
+      await deliver(1, { touch: true });
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+      const run = () => { for (let i = 0; i < 60; i += 1) { clock += 8; vi.advanceTimersByTime(8); } };
+      const ends = () => {
+        run();
+        const [from, to] = [log[0] as [string, { x: number; y: number }], log.at(-1) as [string, { x: number; y: number }]];
+        expect([from[0], to[0]]).toEqual(['down', 'up']);
+        log.length = 0;
+        return { from: from[1], to: to[1] };
+      };
+      const surface = screen.getByRole('application', SURFACE);
+      expect(fireEvent.wheel(surface, { deltaY: 100, clientX: 100, clientY: 700 })).toBe(false); // the page itself stays
+      const wheel = ends();
+      expect(wheel.from).toEqual({ x: 100, y: 700 });
+      expect(wheel.to.y).toBeLessThan(640);
+      // Zooming the window is not scrolling the phone.
+      fireEvent.wheel(surface, { deltaY: 100, clientX: 100, clientY: 700, ctrlKey: true });
+      expect(log).toEqual([]);
+
+      fireEvent.keyDown(document.body, { key: 'ArrowDown' });
+      const down = ends();
+      expect(down.to.y).toBeLessThan(down.from.y - 200);
+      fireEvent.keyDown(surface, { key: 'ArrowUp' });
+      const up = ends();
+      expect(up.to.y).toBeGreaterThan(up.from.y + 200);
+      // Held down: again, but not at every repeat.
+      fireEvent.keyDown(document.body, { key: 'ArrowUp', repeat: true });
+      expect(log).toEqual([]);
+      clock += 600;
+      fireEvent.keyDown(document.body, { key: 'ArrowUp', repeat: true });
+      expect(ends().from).toEqual(up.from);
+      // Not while the user types, and not with a dialog open.
+      fireEvent.keyDown(screen.getByLabelText('other'), { key: 'ArrowDown' });
+      const dialog = document.body.appendChild(Object.assign(document.createElement('div'), { role: 'dialog' }));
+      dialog.setAttribute('role', 'dialog');
+      fireEvent.keyDown(document.body, { key: 'ArrowDown' });
+      expect(log).toEqual([]);
+      // A short message in the corner has a dialog's role too, but it is not in the way.
+      dialog.setAttribute('role', 'alertdialog');
+      dialog.setAttribute('aria-modal', 'false');
+      clock += 600;
+      fireEvent.keyDown(document.body, { key: 'ArrowDown' });
+      expect(ends().from).toEqual(down.from);
+      dialog.remove();
+      expect(start).toHaveBeenCalledTimes(5);
+      expect(calledRoutes(fetch)).toEqual([]);
+    });
+
+    it('without live touch the wheel and the arrow keys send one page swipe at a time; not over USB, the wheel does nothing', async () => {
+      const { bodies } = actionRoute();
+      render(<PhoneViewer interactive toolbar />);
+      await deliver(1);
+      fireEvent.wheel(screen.getByRole('application', SURFACE), { deltaY: 100, clientX: 100, clientY: 700 });
+      fireEvent.keyDown(document.body, { key: 'ArrowDown' });
+      act(() => appStore.setState((s) => ({ ...s, status: { ...s.status!, server: { ...s.status!.server, usb: true }, mirroring: { ...s.status!.mirroring, geometry: makeFrame(1).geometry } } })));
+      for (let i = 0; i < 3; i += 1) fireEvent.wheel(screen.getByRole('application', SURFACE), { deltaY: 100, clientX: 100, clientY: 700 });
+      await waitFor(() => expect(bodies).toHaveLength(1));
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+      fireEvent.keyDown(document.body, { key: 'ArrowUp' });
+      await waitFor(() => expect(bodies).toHaveLength(2));
+      const [first, second] = (bodies as { action: { kind: string; fromY: number; toY: number } }[]).map((b) => b.action);
+      expect(first!.toY).toBeLessThan(first!.fromY);
+      expect(second!.toY).toBeGreaterThan(second!.fromY);
+    });
+
     it('the other touch modes still send whole gestures', async () => {
       const { bodies } = actionRoute();
       const { start } = liveTouch();

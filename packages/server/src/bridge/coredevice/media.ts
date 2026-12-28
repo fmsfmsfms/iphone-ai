@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto';
 
 import { UsbError, type UsbDevice, type UsbMux } from '../usb.js';
 import { EldDecoder, FRAME_SAMPLES } from './aac-eld.js';
+import { controlPhone, type ControlOutcome, type ControlRequest } from './control.js';
 import { coreDeviceRequest, DISPLAY_SERVICE, startStream, stopStreams, type MediaStream } from './display.js';
 import { HevcAssembler, type Picture } from './hevc.js';
 import type { UdpSocket } from './net.js';
@@ -28,7 +29,8 @@ const KEY_REQUEST_GAP_MS = 250;
 const SILENCE_MS = 5000;
 /** The iPhone drops touches that come sooner after the start of the video. */
 const TOUCH_SETTLE_MS = 500;
-const TOUCH_RETRY_MS = 5000;
+/** While there is no connection for touches, the user cannot scroll or drag: try again soon. */
+const TOUCH_RETRY_MS = 1000;
 /** A finger that nothing was heard of for this long is lifted (the same as in device/live-touch.ts). */
 const TOUCH_SILENCE_MS = 1500;
 /** Sound goes out in pieces of 20 ms. */
@@ -69,6 +71,7 @@ export interface MediaEvents {
 export class PhoneMedia {
   private readonly running: { video: Running | null; audio: Running | null } = { video: null, audio: null };
   private readonly lastReportAt = { video: 0, audio: 0 };
+  private readonly touchPort: number | null;
   private touch: PhoneTouch | null = null;
   private touchScreen: Screen | null = null;
   private openTouchAt = Infinity;
@@ -79,9 +82,10 @@ export class PhoneMedia {
     private readonly tunnel: Tunnel,
     private readonly displayPort: number,
     private readonly infoPort: number,
-    private readonly touchPort: number | null,
+    private readonly services: ReadonlyMap<string, number>,
     private readonly events: MediaEvents,
   ) {
+    this.touchPort = services.get(TOUCH_SERVICE) ?? null;
     tunnel.onClose(() => {
       for (const kind of ['video', 'audio'] as const) this.drop(kind);
       events.closed();
@@ -94,7 +98,7 @@ export class PhoneMedia {
       const services = await listServices(tunnel.net, tunnel.servicePort);
       const [display, info] = [services.get(DISPLAY_SERVICE), services.get(INFO_SERVICE)];
       if (!display || !info) throw new UsbError('refused', 'Smooth video and sound need iOS 27 with Developer Mode.');
-      return new PhoneMedia(tunnel, display, info, services.get(TOUCH_SERVICE) ?? null, events);
+      return new PhoneMedia(tunnel, display, info, services, events);
     } catch (err) {
       tunnel.close();
       throw err;
@@ -131,6 +135,11 @@ export class PhoneMedia {
     this.openTouchAt = Date.now() + TOUCH_SETTLE_MS;
   }
 
+  /** The App Switcher and opening an app, in the tunnel of the video. */
+  control(request: ControlRequest): Promise<ControlOutcome | null> {
+    return controlPhone(this.tunnel.net, this.services, request);
+  }
+
   /** Touches reach the iPhone now. */
   get takesTouches(): boolean {
     return this.touch !== null && !this.touch.closed;
@@ -147,14 +156,20 @@ export class PhoneMedia {
     if (this.touch?.isDown && now - this.lastTouchAt > TOUCH_SILENCE_MS) this.touch.up();
     if (this.touch || this.touchPort === null || now < this.openTouchAt) return;
     const run = this.running.video;
-    this.openTouchAt = now + TOUCH_RETRY_MS;
+    this.openTouchAt = Infinity; // until this attempt has ended
     PhoneTouch.open(this.tunnel.net, this.touchPort, this.touchScreen!).then(
       (touch) => {
         // Touches belong to one start of the video: the iPhone forgets them with it.
-        if (run && this.running.video === run) this.touch = touch;
+        if (run && this.running.video === run) {
+          this.touch = touch;
+          this.openTouchAt = 0;
+        }
         else void touch.close();
       },
-      (err: unknown) => this.events.noTouch(err),
+      (err: unknown) => {
+        this.openTouchAt = Date.now() + TOUCH_RETRY_MS;
+        this.events.noTouch(err);
+      },
     );
   }
 
