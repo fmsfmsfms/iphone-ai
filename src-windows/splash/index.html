@@ -1,0 +1,37 @@
+<!doctype html>
+<!-- Shown while the backend starts, and when it could not. The state is in the
+     URL fragment (src/main.rs); the buttons are links the app intercepts. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>iPhone AI</title>
+    <link rel="stylesheet" href="splash.css" />
+    <script src="splash.js" defer></script>
+  </head>
+  <body>
+    <main class="stage">
+      <div class="content">
+        <img class="mark" src="logo.png" alt="" aria-hidden="true" draggable="false" />
+
+        <section id="starting" class="panel" aria-live="polite">
+          <h1>iPhone AI</h1>
+          <p class="status">Starting iPhone AI…</p>
+          <div class="progress" aria-hidden="true"><span></span></div>
+        </section>
+
+        <section id="failed" class="panel failed" role="alert" hidden>
+          <h1>iPhone AI stopped</h1>
+          <p id="error-message" class="message"></p>
+          <p class="log-line">Log file: <code id="error-log"></code></p>
+          <nav class="actions" aria-label="Recovery">
+            <a id="retry" class="button primary" href="/__shell/retry">Try Again</a>
+            <a class="button" href="/__shell/reveal-log">Show Log File</a>
+            <a class="button" href="/__shell/quit">Quit</a>
+          </nav>
+        </section>
+      </div>
+    </main>
+  </body>
+</html>

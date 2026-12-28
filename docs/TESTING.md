@@ -22,7 +22,7 @@ Last full run: 2026-10-15, v0.8.0, with the official Node 22 toolchain (`source 
 
 ### Windows
 
-Run 2026-12-28, v0.15.0, on Windows 11 with Node 24.15.0 (not the bundled Node 22, which
+Run 2026-12-28, v0.15.0 (the Windows app: v0.16.0), on Windows 11 with Node 24.15.0 (not the bundled Node 22, which
 `package:mac` only fetches for macOS). MOCK only: these suites use a simulated iPhone
 (`test/bridge/fake-iphone.mjs`); the real one is under "Real device". The macOS suites above were
 not re-run for this version.
@@ -35,7 +35,10 @@ not re-run for this version.
 | Built backend + bridge, input on the simulated iPhone (v0.12.0) | with manual control off, a tap is refused and nothing arrives; with it on, tap and typing arrive; STOP after 1.3 s let 80 of 300 characters through, and input stayed refused |
 | Built backend + bridge on a PC without Apple's USB driver (v0.11.0) | reports the missing driver and how to install it |
 | `pnpm dev` (v0.10.0) | starts, reloads on a source change, and Ctrl-C stops it; the mock received the stop both times |
-| Tauri shell (Rust) | does not compile on Windows yet |
+| Windows app, unit (`cd src-windows && cargo test`) | 8 passed |
+| Packaged Windows app with the simulated iPhone and a made-up H.265 clip | window after 1.3 s; picture 1398×2034, about 39 per second; sound starts without a click; a second start only shows the first window; closing it stops everything, and so does ending it by force; after a backend crash the error page and *Try Again* work; go-ios is started again after 5 s, then 10 s |
+| Windows app starting WebDriverAgent on a real iPhone | **not run yet** |
+| Mac shell (`src-tauri`) | macOS only |
 
 Backend suites cover: Mirroir text parsers (all output variants), the project-local
 permission workspace, the MCP manager (startup, tool discovery, crash → auto-restart,

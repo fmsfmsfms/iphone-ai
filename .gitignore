@@ -9,6 +9,8 @@ coverage/
 *.tsbuildinfo
 packages/web/dist/
 src-tauri/target/
+src-windows/target/
+src-windows/gen/
 src-tauri/binaries/
 src-tauri/resources/server/
 release/

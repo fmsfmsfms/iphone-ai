@@ -82,7 +82,8 @@ macOS and Windows reach the iPhone in different ways, and neither uses the other
 |---|---|---|
 | iPhone connection | iPhone Mirroring + Mirroir | iPhone over USB through iPhone AI's own bridge (`packages/server/src/bridge`) |
 | Emergency stop during an input | SIGTERM to Mirroir | `notifications/iphone-ai/stop` to the bridge, which exits at once, also while a tool runs. No touch stays held: each gesture is one request that ends with the lift. Its stdin is then closed, and it is killed if still running after 2 s |
-| Quit | process group SIGTERM / stdin EOF | stdin EOF |
+| Quit | process group SIGTERM / stdin EOF | stdin EOF; a job object ends everything if the app crashes |
+| Desktop app | `src-tauri` | `src-windows`: Tauri with WebView2; also starts go-ios, and with it WebDriverAgent, when an iPhone is plugged in (`phone.rs`) |
 | Secrets | Keychain | DPAPI-encrypted `secrets.json` |
 | Images for the model | `sips` | System.Drawing through PowerShell, in memory |
 | Data directory | `~/Library/Application Support/iPhone AI` | `%LOCALAPPDATA%\iPhone AI` |

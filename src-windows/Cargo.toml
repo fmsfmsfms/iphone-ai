@@ -1,0 +1,30 @@
+[package]
+name = "iphone-ai-windows"
+version = "0.16.0"
+description = "iPhone AI for Windows: starts the backend and the iPhone connection, and shows the UI."
+edition = "2021"
+license = "MIT"
+rust-version = "1.90"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2.7", features = [] }
+
+[dependencies]
+# As on the Mac: no plugins, and the page never gets IPC commands.
+tauri = { version = "2.12", features = ["custom-protocol"] }
+serde_json = "1"
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Security_Cryptography",
+  "Win32_System_JobObjects",
+  "Win32_System_Threading",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

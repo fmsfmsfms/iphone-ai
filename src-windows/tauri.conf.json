@@ -1,0 +1,22 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "iPhone AI",
+  "version": "0.16.0",
+  "identifier": "me.alsaud.iphoneai",
+  "build": {
+    "frontendDist": "./splash"
+  },
+  "app": {
+    "windows": [],
+    "withGlobalTauri": false,
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'"
+    }
+  },
+  "bundle": {
+    "active": false,
+    "copyright": "© 2026 Faisal Alsaud",
+    "shortDescription": "Monitor and control your iPhone with AI over USB.",
+    "icon": ["../src-tauri/icons/icon.ico", "../src-tauri/icons/icon.png"]
+  }
+}

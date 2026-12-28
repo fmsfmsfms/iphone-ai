@@ -36,7 +36,8 @@ phone that you did not allow, and so that you can always stop it.
   contacted, never a network address.
 - **WebDriverAgent itself can control the iPhone and asks for no password.** It is a separate
   app that you install and start. Start it with `USE_IP=127.0.0.1` (see SETUP) so that it is
-  not offered to the Wi-Fi network, and quit it when you are done. While it runs, other
+  not offered to the Wi-Fi network, and quit it when you are done. The Windows app always starts it
+  this way, and ends it when its window closes. While it runs, other
   programs on this PC could also use it over the cable.
 
 ## Layers of protection

@@ -18,13 +18,15 @@
   whether it is visible. Calls run one at a time, so touches wait meanwhile. An
   app with more elements takes longer; after 27 s the reading is given up.
   Skipping that check takes about 1 s but lists hidden texts as if they were on screen.
-- **WebDriverAgent has to be installed, signed and started by hand** (SETUP §9).
+- **WebDriverAgent has to be installed and signed by hand** (SETUP §9). The Windows app starts it.
+  After the iPhone was restarted, Apple's developer files may have to be loaded again first.
+- **The Windows app is not signed and has no installer or automatic update.**
 - **Smooth video and sound need iOS 27.** Otherwise, and whenever the screen is turned sideways
   (also the inner display of a folding iPhone), the picture comes from WebDriverAgent at about 6
   pictures per second.
 - **Apps that use the camera or the microphone:** the video cannot start while they do, and they
   cannot record while it runs.
-- **In a browser the sound starts after the first click or key press** in the page; until then the
+- **In a browser (not in the Windows app) the sound starts after the first click or key press** in the page; until then the
   iPhone plays it. Turning the sound setting off or on interrupts the picture for a moment.
 - **Smooth video needs a window on this PC** or an https address, and a browser that can decode
   H.265. If one of the open windows cannot, all of them get the slower pictures.

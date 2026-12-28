@@ -1,6 +1,6 @@
 {
   "name": "iphone-ai",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "private": true,
   "description": "iPhone AI \u2014 monitor and control a physical iPhone from macOS through Mirroir MCP, manual controls, and AI agents.",
   "license": "MIT",
@@ -19,6 +19,7 @@
     "test:e2e": "pnpm --filter @iphone-ai/web test:e2e",
     "test:device": "pnpm --filter @iphone-ai/server test:device",
     "package:mac": "node scripts/package-mac.mjs",
+    "package:win": "node scripts/package-win.mjs",
     "tauri": "tauri",
     "icon": "node scripts/generate-icon.mjs",
     "version:bump": "node scripts/bump-version.mjs"

@@ -131,9 +131,36 @@ terminal app that runs `pnpm dev`.
 
 ### Windows (in progress)
 
-The backend, the web UI, `pnpm dev` and all automated tests run on Windows. iPhone AI can
-show and control an iPhone connected by USB; there is no Windows desktop app yet. The macOS
-version is not affected; it keeps using iPhone Mirroring and Mirroir, never USB.
+iPhone AI for Windows shows and controls an iPhone connected by USB. `pnpm dev` and all
+automated tests run on Windows too. The macOS version is not affected; it keeps using iPhone Mirroring and Mirroir, never USB.
+
+**Building and installing the app.** Needs Node.js 22.13 or later from nodejs.org, pnpm, Rust with
+the Visual Studio build tools, and WebView2 (part of Windows 11):
+
+```powershell
+pnpm install
+```
+
+```powershell
+pnpm package:win -- --go-ios <path to ios.exe>
+```
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\install-win.ps1
+```
+
+The app is installed for your user in `%LOCALAPPDATA%\Programs\iPhone AI`, with icons on the
+desktop and in the Start menu. Run the last two commands again to update it. It is not signed, so
+another PC may warn about it. To uninstall, delete that folder and the icons; your data is in
+`%LOCALAPPDATA%\iPhone AI`.
+
+With go-ios and a file `%LOCALAPPDATA%\iPhone AI\iphone-connection.json` that names your own
+WebDriverAgent, the app does step 4 below by itself whenever an iPhone is plugged in, and ends
+WebDriverAgent when its window closes:
+
+```json
+{ "bundleId": "<your id>.xctrunner" }
+```
 
 **Connecting an iPhone by USB** (done once on 2026-12-28 with an iPhone on iOS 27.3.1; see
 TESTING):

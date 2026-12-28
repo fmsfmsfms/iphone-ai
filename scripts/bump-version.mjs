@@ -2,7 +2,7 @@
 // `pnpm version:bump <patch|minor|major|x.y.z>` — bumps the iPhone AI version
 // everywhere it lives, so every rebuilt "iPhone AI.app" is identifiable:
 //   package.json (root + packages/*), src-tauri/tauri.conf.json,
-//   src-tauri/Cargo.toml ([package] version) and packages/shared/src/version.ts.
+//   src-tauri/Cargo.toml ([package] version), the same two in src-windows, and packages/shared/src/version.ts.
 // Rule (see CLAUDE.md): every edit or fix ships with a bump — patch for fixes,
 // minor for new features or behaviour changes.
 
@@ -13,9 +13,9 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const rel = (p) => path.join(root, p);
 
-const JSON_FILES = ['package.json', 'packages/shared/package.json', 'packages/server/package.json', 'packages/web/package.json', 'src-tauri/tauri.conf.json'];
+const JSON_FILES = ['package.json', 'packages/shared/package.json', 'packages/server/package.json', 'packages/web/package.json', 'src-tauri/tauri.conf.json', 'src-windows/tauri.conf.json'];
 const VERSION_TS = 'packages/shared/src/version.ts';
-const CARGO = 'src-tauri/Cargo.toml';
+const CARGO_FILES = ['src-tauri/Cargo.toml', 'src-windows/Cargo.toml'];
 
 function current() {
   const match = /APP_VERSION = '(\d+\.\d+\.\d+)'/.exec(readFileSync(rel(VERSION_TS), 'utf8'));
@@ -42,7 +42,7 @@ for (const file of JSON_FILES) {
   if (updated === text && !text.includes(`"version": "${to}"`)) throw new Error(`no version field updated in ${file}`);
   writeFileSync(rel(file), updated);
 }
-{
+for (const CARGO of CARGO_FILES) {
   const text = readFileSync(rel(CARGO), 'utf8');
   const updated = text.replace(/(\[package\][^[]*?\nversion\s*=\s*")\d+\.\d+\.\d+(")/, `$1${to}$2`);
   if (updated === text && from !== to) throw new Error(`no [package] version updated in ${CARGO}`);
@@ -53,10 +53,10 @@ writeFileSync(
   readFileSync(rel(VERSION_TS), 'utf8').replace(/APP_VERSION = '\d+\.\d+\.\d+'/, `APP_VERSION = '${to}'`),
 );
 // Keep Cargo.lock's own entry in sync without a network round trip.
-try {
-  const lock = rel('src-tauri/Cargo.lock');
+for (const shell of ['src-tauri', 'src-windows']) try {
+  const lock = rel(`${shell}/Cargo.lock`);
   const text = readFileSync(lock, 'utf8');
-  writeFileSync(lock, text.replace(/(name = "iphone-ai"\r?\nversion = ")\d+\.\d+\.\d+(")/, `$1${to}$2`));
+  writeFileSync(lock, text.replace(/(name = "iphone-ai(?:-windows)?"\r?\nversion = ")\d+\.\d+\.\d+(")/, `$1${to}$2`));
 } catch {
   // no lockfile yet
 }
