@@ -92,6 +92,8 @@ interface TaskRow {
 const WORKFLOW_CONVERSATION_ID = 'conv_workflow_ai_steps';
 const KNOWN_CLAUDE_MODELS = ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-fable-5-1'];
 
+const usbKind = (server: { usb?: boolean; viewOnly?: boolean }) => (server.usb ? (server.viewOnly ? 'view-only' : 'input') : undefined);
+
 export class AgentService implements AgentServiceApi {
   private active: ActiveTask | null = null;
   /** A task is being set up (provider build); the slot is taken before the first await. */
@@ -403,7 +405,7 @@ export class AgentService implements AgentServiceApi {
       throw new DeviceError('Screen Recording permission is not confirmed for iPhone AI, so the AI cannot see the screen.', 'screen_capture_unavailable', 412);
     }
     if (status.mirroring.state === 'paused') throw new DeviceError('iPhone Mirroring is paused. Lock your iPhone and keep it nearby, then click Resume.', 'paused');
-    if (status.mirroring.state !== 'connected') throw new DeviceError('iPhone Mirroring is not connected.', 'not_connected');
+    if (status.mirroring.state !== 'connected') throw new DeviceError(status.server.usb ? `The iPhone is not available (${status.mirroring.rawStatus || status.mirroring.state}).` : 'iPhone Mirroring is not connected.', 'not_connected');
   }
 
   private async execute(active: ActiveTask, provider: AiProvider, config: ProviderConfig, conversationId: string, embedded?: EmbeddedTaskOptions): Promise<RunOutcome | null> {
@@ -490,7 +492,7 @@ export class AgentService implements AgentServiceApi {
         { type: 'text', text: `${embedded ? '' : this.conversationContext(conversationId, task.id)}Instruction: ${task.instruction}\n\nCurrent screen:` },
         ...first.content,
       ];
-      const system = agentSystemPrompt({ mode, maxActions: task.maxActions, vision: config.vision, tools: toolkit.toolNames() });
+      const system = agentSystemPrompt({ mode, maxActions: task.maxActions, vision: config.vision, tools: toolkit.toolNames(), usb: usbKind(this.deps.device.getStatus().server) });
       outcome = await runAgent({
         provider,
         toolkit,

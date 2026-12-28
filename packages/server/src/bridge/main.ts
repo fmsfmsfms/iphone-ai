@@ -1,26 +1,35 @@
-// iPhone AI's USB bridge — WINDOWS ONLY, VIEW ONLY.
+// iPhone AI's USB bridge — WINDOWS ONLY.
 //
 // Windows has no iPhone Mirroring, so this small MCP server stands where
 // Mirroir stands on the Mac: same tool names, same text formats, spoken over
 // stdio with MirroirManager. macOS never runs it.
 //
-// It offers the read-only tools below and nothing else. There is no input tool
-// here, whatever the permission file or the control mode says, and the code
-// that talks to the phone can only read (screen-reader.ts).
+// Input tools exist only when both agree: usbInputAllowed (command.ts: never for
+// a real iPhone yet) and the app's permission file in the working directory,
+// read once at startup like Mirroir does. No file, or one that cannot be read,
+// means no input. A tool that is not offered is refused when called.
 //
-// It exits when its stdin closes and, at once, on STOP_NOTIFICATION. Screen
-// contents are never logged.
+// It exits when its stdin closes and, at once, on STOP_NOTIFICATION; a gesture
+// already on the phone ends by itself (screen-input.ts). Screen contents and
+// typed text are never logged.
+
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 
-import { APP_VERSION } from '@iphone-ai/shared';
+import { APP_VERSION, MIRROIR_FLICK_SPEED_PT_PER_S } from '@iphone-ai/shared';
 
 import { STOP_NOTIFICATION } from '../mcp/stop-notification.js';
+import { checkLaunchName } from '../policy/engine.js';
+import { usbInputAllowed } from './command.js';
 import { describeSource } from './describe.js';
-import { ScreenReader, ScreenReaderError, type ScreenSize } from './screen-reader.js';
+import { InputError, ScreenInput, typeable, type Point, type TouchStep } from './screen-input.js';
+import { ScreenReader, type ScreenSize } from './screen-reader.js';
 import { UsbError, UsbMux, usbmuxPort, type IPhoneInfo, type UsbDevice } from './usb.js';
+import { WdaError } from './wda.js';
 
 /** `status` runs every 2 s and the app gives it 10 s; it must fail before that. */
 const STATUS_TIMEOUT_MS = 7000;
@@ -61,6 +70,9 @@ interface Phone extends IPhoneInfo {
 
 const usb = new UsbMux(usbmuxPort(process.argv[2]));
 const reader = new ScreenReader(usb);
+const input = new ScreenInput(usb);
+/** Null: view only, whatever the permission file says. */
+const permissions = usbInputAllowed(process.argv[2]) ? readPermissions() : null;
 /** Model and version per plugged-in device (the id changes on every reconnect). Null: not an iPhone. */
 const known = new Map<number, IPhoneInfo | null>();
 
@@ -101,7 +113,7 @@ const describePhone = (p: IPhoneInfo) => `${p.productType}, iOS ${p.iosVersion}`
 /** Turns a failure into a NotConnected that says what to do; rethrows bugs. */
 function explain(err: unknown): NotConnected {
   if (err instanceof NotConnected) return err;
-  if (err instanceof ScreenReaderError) {
+  if (err instanceof WdaError) {
     return new NotConnected(
       'No window',
       err.code === 'not_running'
@@ -139,13 +151,20 @@ async function settledScreenshot(device: UsbDevice, settleMs: number): Promise<s
 
 const imageBlock = (data: string): Content => ({ type: 'image', data, mimeType: 'image/png' });
 
-const TOOLS: Record<string, { description: string; properties?: Record<string, unknown>; run: (args: Record<string, unknown>) => Promise<ToolResult> }> = {
+interface Tool {
+  description: string;
+  properties?: Record<string, unknown>;
+  required?: string[];
+  run: (args: Record<string, unknown>) => Promise<ToolResult>;
+}
+
+const READ_TOOLS: Record<string, Tool> = {
   status: {
     description: 'Whether an iPhone is connected by USB and its screen can be read.',
     run: async () => {
       try {
         const { phone, size } = await connected();
-        return ok(`Connected — mirroring active (window: ${size.width}x${size.height}, pos=(0,0), ${size.orientation}) — ${describePhone(phone)}, USB, view only`);
+        return ok(`Connected — mirroring active (window: ${size.width}x${size.height}, pos=(0,0), ${size.orientation}) — ${describePhone(phone)}, USB${permissions ? '' : ', view only'}`);
       } catch (err) {
         const reason = explain(err);
         return ok(`${reason.state} — ${reason.message}`);
@@ -212,24 +231,184 @@ const TOOLS: Record<string, { description: string; properties?: Record<string, u
   },
 };
 
+// ───────────────────────────── input ─────────────────────────────
+
+/** The parts of the permission file (mcp/workspace.ts) that concern the bridge. */
+function readPermissions(): { allow: string[]; blockedApps: string[] } {
+  const strings = (value: unknown) => (Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []);
+  try {
+    const file = JSON.parse(readFileSync(path.join(process.cwd(), '.mirroir-mcp', 'permissions.json'), 'utf8')) as Record<string, unknown>;
+    const deny = strings(file.deny);
+    return { allow: strings(file.allow).filter((tool) => !deny.includes(tool)), blockedApps: strings(file.blockedApps) };
+  } catch {
+    return { allow: [], blockedApps: [] };
+  }
+}
+
+const NUMBER = { type: 'number' };
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function number(args: Record<string, unknown>, name: string, fallback?: number): number {
+  const value = args[name] ?? fallback;
+  if (typeof value !== 'number' || !Number.isFinite(value)) throw new InputError(`"${name}" must be a number. Nothing was sent.`);
+  return value;
+}
+const duration = (args: Record<string, unknown>, fallback: number, min: number) => Math.min(10_000, Math.max(min, number(args, 'duration_ms', fallback)));
+
+/** A point on the screen; the very edge (x = width) counts as the last point inside. */
+function pointIn(size: ScreenSize, x: number, y: number): Point {
+  if (x < 0 || y < 0 || x > size.width || y > size.height) {
+    throw new InputError(`(${Math.round(x)}, ${Math.round(y)}) is outside the iPhone screen (${size.width}×${size.height}). Nothing was sent.`);
+  }
+  return { x: Math.min(x, size.width - 1), y: Math.min(y, size.height - 1) };
+}
+
+const at = (p: Point) => `(${Math.round(p.x)},${Math.round(p.y)})`;
+const tapSteps = (p: Point, ms = 60): TouchStep[] => [{ move: p, ms: 0 }, { down: true }, { hold: ms }, { up: true }];
+const stroke = (from: Point, to: Point, ms: number, holdFirst = 0, holdLast = 0): TouchStep[] => [
+  { move: from, ms: 0 },
+  { down: true },
+  ...(holdFirst ? [{ hold: holdFirst }] : []),
+  { move: to, ms },
+  ...(holdLast ? [{ hold: holdLast }] : []),
+  { up: true },
+];
+
+/** `limitMs` stays below the app's own time limit for the tool (toolTimeout). */
+function inputTool(description: string, limitMs: number | ((args: Record<string, unknown>) => number), run: (args: Record<string, unknown>, phone: Phone, size: ScreenSize, deadline: number) => Promise<string>, properties: Record<string, unknown> = {}, required: string[] = []): Tool {
+  return {
+    description,
+    properties,
+    required,
+    run: async (args) => {
+      const deadline = Date.now() + (typeof limitMs === 'number' ? limitMs : limitMs(args));
+      const { phone, size } = await connected().catch((err: unknown) => {
+        if (err instanceof WdaError && err.code === 'no_answer') throw new InputError('WebDriverAgent on the iPhone did not answer in time. Nothing was sent.');
+        throw err;
+      });
+      return ok(await run(args, phone, size, deadline));
+    },
+  };
+}
+
+async function openSpotlight(phone: Phone, size: ScreenSize, deadline: number): Promise<void> {
+  // From the Home Screen, where the gesture always means Spotlight and no field has the keyboard.
+  await input.home(phone.device, deadline);
+  await wait(600);
+  const x = size.width / 2;
+  await input.touch(phone.device, stroke({ x, y: size.height * 0.35 }, { x, y: size.height * 0.65 }, 200), deadline);
+  await wait(800);
+}
+
+const XY = { x: NUMBER, y: NUMBER };
+const FROM_TO = { from_x: NUMBER, from_y: NUMBER, to_x: NUMBER, to_y: NUMBER, duration_ms: NUMBER };
+const ends = (args: Record<string, unknown>, size: ScreenSize) =>
+  [pointIn(size, number(args, 'from_x'), number(args, 'from_y')), pointIn(size, number(args, 'to_x'), number(args, 'to_y'))] as const;
+
+const INPUT_TOOLS: Record<string, Tool> = {
+  tap: inputTool('Tap a point.', 11_000, async (args, phone, size, deadline) => {
+    const p = pointIn(size, number(args, 'x'), number(args, 'y'));
+    await input.touch(phone.device, tapSteps(p), deadline);
+    return `Tapped at ${at(p)}`;
+  }, XY, ['x', 'y']),
+  double_tap: inputTool('Double-tap a point.', 11_000, async (args, phone, size, deadline) => {
+    const p = pointIn(size, number(args, 'x'), number(args, 'y'));
+    await input.touch(phone.device, [...tapSteps(p), { hold: 80 }, ...tapSteps(p).slice(1)], deadline);
+    return `Double-tapped at ${at(p)}`;
+  }, XY, ['x', 'y']),
+  long_press: inputTool('Touch and hold a point.', (args) => 11_000 + duration(args, 500, 100), async (args, phone, size, deadline) => {
+    const p = pointIn(size, number(args, 'x'), number(args, 'y'));
+    const ms = duration(args, 500, 100);
+    await input.touch(phone.device, tapSteps(p, ms), deadline);
+    return `Long-pressed at ${at(p)} for ${Math.round(ms)} ms`;
+  }, { ...XY, duration_ms: NUMBER }, ['x', 'y']),
+  swipe: inputTool('Swipe from one point to another. Content follows the finger.', (args) => 12_000 + duration(args, 300, 50), async (args, phone, size, deadline) => {
+    const [from, to] = ends(args, size);
+    const ms = duration(args, 300, 50);
+    // A slow swipe scrolls exactly that far: resting before the lift leaves no momentum.
+    const slow = Math.hypot(to.x - from.x, to.y - from.y) / ms < MIRROIR_FLICK_SPEED_PT_PER_S / 1000;
+    await input.touch(phone.device, stroke(from, to, ms, 0, slow ? 120 : 0), deadline);
+    return `Swiped from ${at(from)} to ${at(to)}`;
+  }, FROM_TO, ['from_x', 'from_y', 'to_x', 'to_y']),
+  drag: inputTool('Drag slowly from one point to another.', (args) => 12_000 + duration(args, 1000, 200), async (args, phone, size, deadline) => {
+    const [from, to] = ends(args, size);
+    await input.touch(phone.device, stroke(from, to, duration(args, 1000, 200), 150, 150), deadline);
+    return `Dragged from ${at(from)} to ${at(to)}`;
+  }, FROM_TO, ['from_x', 'from_y', 'to_x', 'to_y']),
+  type_text: inputTool('Type text into the active field.', (args) => 15_000 + String(args.text ?? '').length * 40, async (args, phone, _size, deadline) => {
+    if (typeof args.text !== 'string' || !args.text) throw new InputError('There is no text to type.');
+    const count = await input.type(phone.device, args.text, deadline);
+    return `Typed ${count} characters`;
+  }, { text: { type: 'string' } }, ['text']),
+  press_key: inputTool('Press a key: return, tab, delete, space, escape, up, down, left, right or one character.', 11_000, async (args, phone, _size, deadline) => {
+    if (typeof args.key !== 'string' || !args.key) throw new InputError('There is no key to press.');
+    const modifiers = Array.isArray(args.modifiers) ? args.modifiers.map(String) : [];
+    await input.press(phone.device, args.key, modifiers, deadline);
+    return 'Pressed the key';
+  }, { key: { type: 'string' }, modifiers: { type: 'array', items: { type: 'string' } } }, ['key']),
+  press_home: inputTool('Go to the Home Screen.', 11_000, async (_args, phone, _size, deadline) => {
+    await input.home(phone.device, deadline);
+    return 'Went to the Home Screen';
+  }),
+  press_back: inputTool('Go back with a swipe from the left edge.', 11_000, async (_args, phone, size, deadline) => {
+    const y = size.height / 2;
+    await input.touch(phone.device, stroke({ x: 1, y }, { x: size.width * 0.7, y }, 250), deadline);
+    return 'Swiped back from the left edge';
+  }),
+  press_app_switcher: inputTool('Open the App Switcher.', 11_000, async (_args, phone, size, deadline) => {
+    const x = size.width / 2;
+    await input.touch(phone.device, stroke({ x, y: size.height - 1 }, { x, y: size.height * 0.6 }, 400, 0, 700), deadline);
+    return 'Swiped up from the bottom edge and held';
+  }),
+  spotlight: inputTool('Open Spotlight search.', 11_000, async (_args, phone, size, deadline) => {
+    await openSpotlight(phone, size, deadline);
+    return 'Opened Spotlight from the Home Screen';
+  }),
+  launch_app: inputTool('Open an app by name through Spotlight.', 36_000, async (args, phone, size, deadline) => {
+    const name = typeof args.name === 'string' ? args.name.trim() : '';
+    // A line break or tab in the name would press a key before the name is complete.
+    if (!name || typeable(name).some((c) => /\s/.test(c) && c !== ' ')) throw new InputError('That is not an app name. Nothing was sent.');
+    if (checkLaunchName(name, permissions?.blockedApps ?? [])?.kind === 'blocked') throw new InputError('This app is blocked in the settings. Nothing was sent.');
+    await openSpotlight(phone, size, deadline);
+    await input.type(phone.device, name, deadline);
+    await wait(1000);
+    await input.press(phone.device, 'return', [], deadline);
+    return 'Searched for the app in Spotlight and opened the first result';
+  }, { name: { type: 'string' } }, ['name']),
+};
+
+const TOOLS: Record<string, Tool> = {
+  ...READ_TOOLS,
+  ...Object.fromEntries(Object.entries(INPUT_TOOLS).filter(([name]) => permissions?.allow.includes(name))),
+};
+
 const server = new Server({ name: 'iphone-ai-usb-bridge', version: APP_VERSION }, { capabilities: { tools: {} } });
 
 server.setRequestHandler(ListToolsRequestSchema, async () => ({
   tools: Object.entries(TOOLS).map(([name, t]) => ({
     name,
     description: t.description,
-    inputSchema: { type: 'object' as const, properties: t.properties ?? {} },
+    inputSchema: { type: 'object' as const, properties: t.properties ?? {}, ...(t.required?.length ? { required: t.required } : {}) },
   })),
 }));
 
 server.setRequestHandler(CallToolRequestSchema, async (request): Promise<{ content: Content[]; isError: boolean }> => {
   const { name } = request.params;
   if (!Object.hasOwn(TOOLS, name)) {
-    return fail(`"${name}" is not available: the USB connection on Windows is view only, so nothing was sent to the iPhone.`);
+    if (!permissions) return fail(`"${name}" is not available: the USB connection to a real iPhone is view only for now, so nothing was sent to the iPhone.`);
+    return fail(
+      Object.hasOwn(INPUT_TOOLS, name)
+        ? `"${name}" is not allowed by the current control settings. Nothing was sent to the iPhone.`
+        : `"${name}" is not available over USB. Nothing was sent to the iPhone.`,
+    );
   }
   try {
     return await TOOLS[name]!.run(request.params.arguments ?? {});
   } catch (err) {
+    if (err instanceof InputError) return fail(err.message);
+    if (err instanceof WdaError && err.code === 'no_answer' && Object.hasOwn(INPUT_TOOLS, name)) {
+      return fail('The iPhone did not confirm this in time. It may still have happened: look at the screen before trying again.');
+    }
     const reason = explain(err);
     return fail(`${reason.message.charAt(0).toUpperCase()}${reason.message.slice(1)}`);
   }

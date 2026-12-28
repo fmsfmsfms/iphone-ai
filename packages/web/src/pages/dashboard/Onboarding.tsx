@@ -157,7 +157,7 @@ export function useOnboardingItems(): { items: OnboardingItem[]; loading: boolea
           title: t('dashboard.onboarding.usb.title'),
           detail:
             mirroring === 'connected'
-              ? t('dashboard.onboarding.usb.done')
+              ? t(server.viewOnly ? 'dashboard.onboarding.usb.doneViewOnly' : 'dashboard.onboarding.usb.done')
               : usbReason(status.mirroring.rawStatus) || t('dashboard.onboarding.mirroring.unknown'),
           done: mirroring === 'connected',
           busy: mirroring === 'unknown',

@@ -15,10 +15,19 @@ export interface FakeState {
   frames: number[];
   screenshot: Buffer | null;
   error: string | null;
+  inputAnswer: 'normal' | 'silent' | 'refuse';
 }
+export type FakeInput =
+  | { kind: 'touch'; path: { x: number; y: number; t: number }[]; ms: number }
+  | { kind: 'type'; text: string }
+  | { kind: 'key'; key: string; modifierFlags: number }
+  | { kind: 'home' }
+  | { kind: 'app'; opened: string };
 export interface FakeIPhone {
   state: FakeState;
   requests: string[];
+  input: FakeInput[];
+  session: { id: string | null; count: number; settings: Record<string, unknown> };
   ports: number[];
   port: number;
   address: string;

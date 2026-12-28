@@ -67,6 +67,7 @@ async function approveThenChange(
     geometry: makeGeometry(356, 785, 'portrait'),
     isStopLatched: false,
     getLatestFrame: () => null,
+    supports: () => true,
   } as unknown as DeviceController;
   const approvals = new ApprovalBroker(ctx.db, ctx.hub, ctx.activity);
   const kit = new AgentToolkit(

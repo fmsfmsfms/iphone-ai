@@ -1,11 +1,13 @@
 // The Windows USB bridge against a simulated iPhone (fake-iphone.mjs). MOCK
 // evidence only. The bridge is started exactly as the app starts it, as a
-// separate process speaking MCP over stdio.
+// separate process speaking MCP over stdio. Input: input.test.ts.
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+
+import { swipeAction } from '@iphone-ai/shared';
 
 import { bridgeCommand } from '../../src/bridge/command.js';
 import { describeSource } from '../../src/bridge/describe.js';
@@ -18,7 +20,7 @@ import { parseDescribeScreen, parseHealth, parseStatus } from '../../src/mcp/par
 import { STOP_NOTIFICATION } from '../../src/mcp/stop-notification.js';
 import { MUTATING_TOOLS, READONLY_TOOLS } from '../../src/mcp/workspace.js';
 import { createCoreContext, waitFor, type CoreContext } from '../helpers/context.js';
-import { png, SOURCE, startFakeIPhone, type FakeIPhone } from './fake-iphone.mjs';
+import { png, SOURCE, startFakeIPhone, type FakeIPhone, type FakeInput } from './fake-iphone.mjs';
 
 const PHONE = { id: 7, udid: '00008140-0000000000000001', productType: 'iPhone17,1' };
 
@@ -161,13 +163,13 @@ describe('the bridge process', () => {
     expect(parseHealth((await call('check_health')).text)).toMatchObject({ ok: false, items: [{ status: 'ok', name: 'iPhone over USB' }, { status: 'fail', name: 'Screen helper on the iPhone' }] });
   });
 
-  it('VIEW ONLY: offers no input tool, refuses every one, and only ever reads from the phone', async () => {
+  it('without a permission file: offers no input tool, refuses every one, and only ever reads from the phone', async () => {
     const { tools } = await client.listTools();
     for (const tool of tools) expect(READONLY_TOOLS).toContain(tool.name);
     for (const name of ['status', 'get_orientation', 'list_targets', 'check_health', 'screenshot', 'describe_screen']) await call(name, { scroll: true });
     const before = phone.requests.length;
     for (const name of [...MUTATING_TOOLS, 'constructor', '__proto__']) {
-      expect(await call(name, { x: 1, y: 1, text: 'x', name: 'Settings' }), name).toMatchObject({ error: true, text: expect.stringContaining('view only') });
+      expect(await call(name, { x: 1, y: 1, text: 'x', name: 'Settings' }), name).toMatchObject({ error: true, text: expect.stringContaining('Nothing was sent to the iPhone') });
     }
     expect(phone.requests).toHaveLength(before);
     expect(phone.requests.filter((r) => !/^GET \/(wda\/screen|orientation|screenshot|source\?format=json&excluded_attributes=[\w,]+)$/.test(r))).toEqual([]);
@@ -215,18 +217,57 @@ describe.runIf(process.platform === 'win32')('the app on Windows', () => {
 
   it('shows the iPhone through the bridge', async () => {
     expect(device.getStatus()).toMatchObject({ server: { state: 'ready', usb: true }, mirroring: { state: 'connected', geometry: { widthPt: 402, heightPt: 874 } } });
-    expect(mirroir.info().tools.filter((t) => t.mutating)).toEqual([]);
     expect((await device.captureFrame()).meta).toMatchObject({ widthPx: 402, heightPx: 874, pxPerPt: 1 });
     expect((await device.describe()).elements.length).toBeGreaterThan(5);
   });
 
-  it('VIEW ONLY: refuses input before it is queued, even with every permission on', async () => {
-    const decision = { verdict: 'allow', reasons: [], rules: [] } as never;
+  const decision = { verdict: 'allow', reasons: [], rules: [] } as never;
+  const user = { actor: 'user', decision, geometryId: '402x874' } as const;
+
+  it('sends manual input, pages clear of the edges and leaves the focus alone', async () => {
+    expect(await device.perform({ kind: 'tap', x: 5, y: 6 }, user)).toMatchObject({ ok: true, focusChanged: false });
+    await device.perform({ ...swipeAction('up', 'long', 402, 874), kind: 'swipe' }, user);
+    const swipe = phone.input[1] as Extract<FakeInput, { kind: 'touch' }>;
+    expect(swipe.path.at(-1)).toEqual({ x: 201, y: 175, t: 300 });
+    expect(phone.input).toHaveLength(2); // no settle nudge
+    await expect(device.perform({ kind: 'scroll_to', label: 'x' }, user)).rejects.toMatchObject({ code: 'not_authorized' });
+    await expect(device.perform({ kind: 'tap', x: 5, y: 6 }, { ...user, geometryId: '1x1' })).rejects.toMatchObject({ code: 'geometry_changed' });
+    expect(phone.input).toHaveLength(2);
+  });
+
+  it('STOP ends typing on the phone and blocks input until it is re-armed', async () => {
+    const typing = device.perform({ kind: 'type_text', text: 'y'.repeat(400) }, user).catch((err: unknown) => err);
+    await waitFor(() => phone.input.length >= 2);
+    await device.emergencyStop('test', 'user');
+    const sent = phone.input.length;
+    expect(await typing).toBeInstanceOf(Error);
+    await expect(device.perform({ kind: 'tap', x: 5, y: 6 }, user)).rejects.toMatchObject({ code: 'stop_latched' });
+    await waitFor(() => mirroir.isReady());
+    expect(phone.input).toHaveLength(sent);
+    device.rearm('user');
+    expect((await device.perform({ kind: 'tap', x: 5, y: 6 }, user)).ok).toBe(true);
+  }, 20_000);
+
+  it('offers no input in Observe Only without manual control', async () => {
+    core.settings.update({ permissions: { manualControlEnabled: false, controlMode: 'observe' } } as never);
+    await mirroir.restart('test');
+    expect(mirroir.info().tools.filter((t) => t.mutating)).toEqual([]);
+    await expect(device.perform({ kind: 'tap', x: 5, y: 6 }, user)).rejects.toMatchObject({ code: 'not_authorized' });
+    expect(phone.input).toEqual([]);
+  });
+
+  it('VIEW ONLY for a real iPhone: refuses input before it is queued, even with every permission on', async () => {
+    // The running bridge stays on the simulated phone; only the app's own check sees Apple's address.
+    delete process.env.USBMUXD_SOCKET_ADDRESS;
+    expect(mirroir.info().viewOnly).toBe(true);
+    expect(device.supports('tap')).toBe(false);
     const requests = phone.requests.length;
     for (const action of [{ kind: 'tap', x: 5, y: 5 }, { kind: 'type_text', text: 'x' }, { kind: 'press_home' }] as const) {
       await expect(device.perform(action as never, { actor: 'user', decision, geometryId: '402x874' })).rejects.toMatchObject({ code: 'not_authorized', message: expect.stringContaining('view only') });
     }
     expect(phone.requests).toHaveLength(requests);
+    process.env.USBMUXD_SOCKET_ADDRESS = phone.address;
+    expect(mirroir.info().viewOnly).toBeUndefined();
   });
 
   it('follows the phone being unplugged and plugged in again', async () => {

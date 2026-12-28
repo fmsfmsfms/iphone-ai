@@ -42,6 +42,7 @@ function toolkit(perform: (action: DeviceAction, context: ActionContext) => Prom
     geometry: makeGeometry(410, 898, 'portrait'),
     isStopLatched: false,
     getLatestFrame: () => null,
+    supports: () => true,
   } as unknown as DeviceController;
   const task: ToolkitTask = {
     taskId: 'task_1',

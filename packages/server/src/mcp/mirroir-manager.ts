@@ -10,8 +10,8 @@
 //    our next stdin line as a sampling answer).
 //  • stdout lines can be several MB (base64 PNG) — raise maxBufferSize.
 //
-// Mirroir is macOS-only. On Windows the read-only tools come from iPhone AI's
-// own bridge (src/bridge, iPhone over USB). Windows cannot deliver SIGTERM, only
+// Mirroir is macOS-only. On Windows the tools come from iPhone AI's own bridge
+// (src/bridge, iPhone over USB). Windows cannot deliver SIGTERM, only
 // kill, so the bridge is asked to stop with STOP_NOTIFICATION instead. macOS never uses
 // the bridge, and Windows never runs Mirroir.
 
@@ -23,7 +23,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { getDefaultEnvironment, StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { APP_VERSION, type McpServerInfo, type McpServerState, type McpToolInfo } from '@iphone-ai/shared';
 
-import { bridgeCommand } from '../bridge/command.js';
+import { bridgeCommand, usbInputAllowed } from '../bridge/command.js';
 import type { ActivityLog } from '../core/activity-log.js';
 import type { Logger } from '../core/logger.js';
 import type { AppPaths } from '../core/paths.js';
@@ -121,7 +121,7 @@ export class MirroirManager extends EventEmitter {
   private restartPromise: Promise<void> | null = null;
   private configFingerprint: string | null = null;
   private readonly log: Logger;
-  /** Windows: the iPhone is reached by iPhone AI's USB bridge, which is view only. Never true on macOS. */
+  /** Windows: the iPhone is reached by iPhone AI's USB bridge. Never true on macOS. */
   readonly usesUsbBridge: boolean;
   /** What is being run, for messages. */
   private readonly serverName: string;
@@ -131,6 +131,11 @@ export class MirroirManager extends EventEmitter {
     this.log = opts.log.child('mirroir');
     this.usesUsbBridge = isWindows && !opts.command;
     this.serverName = this.usesUsbBridge ? 'iPhone USB bridge' : 'Mirroir MCP server';
+  }
+
+  /** Windows: the bridge has no input tools for this USB connection, whatever the settings say. */
+  get usbViewOnly(): boolean {
+    return this.usesUsbBridge && !usbInputAllowed(process.env.USBMUXD_SOCKET_ADDRESS);
   }
 
   /** The binary that will be launched (symlinks resolved, so Mirroir finds its own repo for version info). */
@@ -150,7 +155,7 @@ export class MirroirManager extends EventEmitter {
     return {
       state: this.state,
       binaryPath: this.opts.command?.command ?? (this.usesUsbBridge ? (this.resolveBinary() ?? '') : this.opts.settings.get().connection.mirroirBinaryPath),
-      ...(this.usesUsbBridge ? { usb: true } : {}),
+      ...(this.usesUsbBridge ? { usb: true, ...(this.usbViewOnly ? { viewOnly: true } : {}) } : {}),
       pid: this.pid,
       version: this.version,
       protocolVersion: this.protocolVersion,
@@ -310,7 +315,7 @@ export class MirroirManager extends EventEmitter {
       type: 'mcp.started',
       actor: 'system',
       summary: this.usesUsbBridge
-        ? `iPhone USB bridge started (view only, ${this.tools.length} tools).`
+        ? `iPhone USB bridge started (${this.usbViewOnly ? 'view only' : `${this.tools.filter((t) => t.mutating).length} input tools allowed`}, ${this.tools.length} tools).`
         : `Mirroir MCP ${this.version ?? ''} started with ${this.tools.length} tools (${this.tools.filter((t) => t.mutating).length} input tools allowed).`,
       detail: { pid: this.pid, tools: this.tools.map((t) => t.name) },
     });

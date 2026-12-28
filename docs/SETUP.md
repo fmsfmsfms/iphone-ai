@@ -132,8 +132,8 @@ terminal app that runs `pnpm dev`.
 ### Windows (in progress)
 
 The backend, the web UI, `pnpm dev` and all automated tests run on Windows. iPhone AI can
-**show** an iPhone connected by USB; **tapping and typing are not available yet**, and neither
-is the Windows desktop app. The macOS version is not affected; it keeps using iPhone Mirroring
+**show** an iPhone connected by USB; **tapping and typing are not turned on for a real iPhone
+yet**, and there is no Windows desktop app. The macOS version is not affected; it keeps using iPhone Mirroring
 and Mirroir, never USB.
 
 **Connecting an iPhone by USB** (done once on 2026-12-28 with an iPhone on iOS 27.3.1; see

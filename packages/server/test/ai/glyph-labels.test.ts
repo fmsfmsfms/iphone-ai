@@ -41,7 +41,7 @@ function kitWith(screens: (() => ScreenDescription)[], approve = true) {
   const device = {
     describe: async () => screens[Math.min(describes++, screens.length - 1)]!(),
     perform: async (action: DeviceAction): Promise<ActionResult> => { performed.push(action); return { ok: true, tool: action.kind, durationMs: 1, message: 'ok', focusChanged: true }; },
-    geometry: makeGeometry(356, 785, 'portrait'), isStopLatched: false, getLatestFrame: () => null,
+    geometry: makeGeometry(356, 785, 'portrait'), isStopLatched: false, getLatestFrame: () => null, supports: () => true,
   } as unknown as DeviceController;
   const approvals = new ApprovalBroker(ctx.db, ctx.hub, ctx.activity);
   const kit = new AgentToolkit(

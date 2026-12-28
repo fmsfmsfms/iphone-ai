@@ -2,7 +2,14 @@
 
 ## Windows (in progress)
 
-- **View only.** No taps, swipes or typing, in any control mode.
+- **A real iPhone is view only.** Taps, swipes and typing are built, but switched off in the
+  code (`usbInputAllowed` in `bridge/command.ts`) until they have been tried on a real iPhone
+  with its owner's approval. They have only been tested on the simulated iPhone, which checks
+  what is sent, not how iOS reacts: the timing of gestures, Spotlight, the App Switcher and
+  back swipe, and typing in other keyboard languages are unproven.
+- **Not available over USB:** scrolling until a text is found, and opening a URL.
+- **Typing goes to whatever field is active**; iPhone AI cannot tell whether there is one.
+- **STOP cannot recall what is already on the iPhone:** one gesture, or up to 20 characters.
 - **Verified on one real iPhone only** (iPhone19,4, iOS 27.3.1, portrait; see TESTING). Not yet
   checked: landscape, the other display of a folding iPhone, and a locked iPhone.
 - **Reading the texts is slow: about 11 s on a Home Screen.** iOS works out for every element

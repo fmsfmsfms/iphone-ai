@@ -14,6 +14,9 @@
 // • The emergency stop latches: queued actions are rejected, lease holders are
 //   aborted, and an in-flight input call is ended by SIGTERM-ing Mirroir (its
 //   signal handler lifts held touches/keys). Nothing runs until re-armed.
+// • Windows: the same rules apply to the USB bridge, which has no signals; STOP
+//   ends its process (mirroir-manager.ts terminate). While the connection is
+//   view only, every action is refused before it is queued.
 // • Coordinate actions re-read the live window geometry immediately before
 //   executing and are refused if it no longer matches the frame the
 //   coordinates were computed from.
@@ -35,7 +38,9 @@ import {
   type PolicyDecision,
   type ScreenDescription,
   type WindowGeometry,
+  PAGE_FLICK_DURATION_MS,
   settleNudge,
+  touchPageSwipe,
 } from '@iphone-ai/shared';
 
 import type { ActivityLog } from '../core/activity-log.js';
@@ -140,7 +145,10 @@ export interface ActionContext {
 const TASK_CANCELLED_MESSAGE = 'The task was cancelled before this action ran.';
 const LEASE_PAUSED_MESSAGE = 'The task was paused before this action ran; it was not executed.';
 
-const USB_VIEW_ONLY_MESSAGE = 'The USB connection on Windows is view only: iPhone AI cannot tap or type on this iPhone yet.';
+const USB_VIEW_ONLY_MESSAGE = 'The USB connection to a real iPhone is view only: iPhone AI cannot tap or type on this iPhone yet.';
+
+/** Tools of Mirroir that the USB bridge does not have. */
+const USB_MISSING_TOOLS = new Set(['scroll_to', 'open_url']);
 
 const POINTER_KINDS = new Set(['tap', 'double_tap', 'long_press', 'swipe', 'drag']);
 /** Max wait for the screen to settle before an AI observation (Mirroir screenshot settle_ms). */
@@ -355,7 +363,7 @@ export class DeviceController extends EventEmitter {
       type: `mirroring.${to}`,
       actor: 'system',
       severity: to === 'connected' ? 'info' : 'warning',
-      summary: usb ? (to === 'connected' ? 'The iPhone is connected by USB (view only).' : `The iPhone screen is not available: ${this.mirroring.rawStatus || to}`) : summaries[to],
+      summary: usb ? (to === 'connected' ? `The iPhone is connected by USB${this.mirroir.usbViewOnly ? ' (view only)' : ''}.` : `The iPhone screen is not available: ${this.mirroring.rawStatus || to}`) : summaries[to],
     });
     if (to === 'connected' && this.permissions.screenRecording !== 'granted') {
       void this.refreshPermissions().catch(() => undefined);
@@ -570,7 +578,7 @@ export class DeviceController extends EventEmitter {
             ? 'The swipe from iPhone AI’s input helper was ended (it lifts the gesture). Input already delivered to macOS cannot be undone.'
             : inFlight
               ? isWindows
-                ? 'The iPhone bridge was told to stop and release held input. Input already delivered to the iPhone cannot be undone.'
+                ? 'The iPhone bridge was ended. A gesture or a few characters already sent to the iPhone finish by themselves and cannot be undone.'
                 : 'Mirroir was terminated with SIGTERM to release held input. Input already delivered to macOS cannot be undone.'
               : 'No input was executing.',
         },
@@ -594,25 +602,35 @@ export class DeviceController extends EventEmitter {
 
   // ───────────────────────────── actions ─────────────────────────────
 
+  /** Whether an input tool exists on this connection (USB has no scroll_to, and none at all while it is view only). */
+  supports(tool: string): boolean {
+    if (!this.mirroir.usesUsbBridge) return true;
+    return !this.mirroir.usbViewOnly && !USB_MISSING_TOOLS.has(tool);
+  }
+
   async perform(action: DeviceAction, ctx: ActionContext): Promise<ActionResult> {
-    // The bridge has no input tools either; this refuses before anything is queued.
-    if (this.mirroir.usesUsbBridge) throw new DeviceError(USB_VIEW_ONLY_MESSAGE, 'not_authorized', 403);
-    this.assertAuthorized(action, ctx);
+    const usb = this.mirroir.usesUsbBridge;
     const tool = ACTION_TOOL[action.kind];
+    // The bridge does not have these tools either; this refuses before anything is queued.
+    if (this.mirroir.usbViewOnly) throw new DeviceError(USB_VIEW_ONLY_MESSAGE, 'not_authorized', 403);
+    if (!this.supports(tool)) throw new DeviceError(`"${describeAction(action)}" is not available over USB yet.`, 'not_authorized', 403);
+    this.assertAuthorized(action, ctx);
     const label = `${ctx.actor}:${tool}`;
     return this.enqueue(label, PRIORITY.action, true, async () => {
       // Re-check at execution time: the stop, a cancel or a pause may have
       // happened while queued.
       this.assertAuthorized(action, ctx);
       if (!this.mirroir.isReady()) {
-        throw new DeviceError('The Mirroir MCP server is not running.', 'mcp_unavailable', 503);
+        throw new DeviceError(usb ? 'The iPhone USB bridge is not running.' : 'The Mirroir MCP server is not running.', 'mcp_unavailable', 503);
       }
       const info = await this.readLiveStatus();
       if (info.state !== 'connected') {
         throw new DeviceError(
           info.state === 'paused'
             ? 'iPhone Mirroring is paused. Lock your iPhone and keep it nearby, then click Resume and try again.'
-            : `iPhone Mirroring is not connected (${info.rawStatus || info.state}).`,
+            : usb
+              ? `The iPhone is not available (${info.rawStatus || info.state}).`
+              : `iPhone Mirroring is not connected (${info.rawStatus || info.state}).`,
           info.state === 'paused' ? 'paused' : 'not_connected',
         );
       }
@@ -621,7 +639,9 @@ export class DeviceController extends EventEmitter {
       // a cancel / pause / stop during it must still prevent the input.
       this.assertAuthorized(action, ctx);
 
-      const args = toolArgs(action);
+      // Over USB the finger really touches the end points, and iOS settles a paging feed itself.
+      const page = usb && action.kind === 'swipe' && action.settle === true && info.geometry;
+      const args = toolArgs(page ? touchPageSwipe({ ...action, durationMs: action.durationMs ?? PAGE_FLICK_DURATION_MS }, page.widthPt, page.heightPt) : action);
       const started = Date.now();
       let outcome: ToolCallOutcome;
       try {
@@ -630,7 +650,7 @@ export class DeviceController extends EventEmitter {
           outcome = glided;
         } else {
           outcome = await this.mirroir.call(tool, args, { timeoutMs: toolTimeout(action) });
-          if (outcome.ok && action.kind === 'swipe' && action.settle) await this.settleAfterSwipe(action, ctx, info.geometry);
+          if (outcome.ok && !usb && action.kind === 'swipe' && action.settle) await this.settleAfterSwipe(action, ctx, info.geometry);
         }
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
@@ -639,7 +659,7 @@ export class DeviceController extends EventEmitter {
         if (err instanceof McpUnavailableError) throw new DeviceError(message, 'mcp_unavailable', 503);
         throw new DeviceError(message, 'tool_failed', 502);
       }
-      const focusChanged = FOCUS_STEALING_TOOLS.has(tool);
+      const focusChanged = !usb && FOCUS_STEALING_TOOLS.has(tool);
       if (focusChanged) {
         this.lastFocusSteal = Date.now();
         this.emit('focus_steal', { actor: ctx.actor, tool });

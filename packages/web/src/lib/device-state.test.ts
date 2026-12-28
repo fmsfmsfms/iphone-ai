@@ -32,6 +32,8 @@ describe('manualInputAvailability', () => {
 
   it('explains each blocking condition', () => {
     expect(manualInputAvailability(ctx({ session: { ...session, canControl: false } })).reasonKey).toBe('input.reason.viewOnly');
+    const usb = ctx({});
+    expect(manualInputAvailability({ ...usb, status: { ...usb.status!, server: { ...usb.status!.server, usb: true, viewOnly: true } } }).reasonKey).toBe('input.reason.usbViewOnly');
     expect(manualInputAvailability(ctx({ status: makeStatus({ stopLatched: true }) })).reasonKey).toBe('input.reason.stopLatched');
     expect(manualInputAvailability(ctx({ settings: makeSettings() })).reasonKey).toBe('input.reason.manualOff');
     const crashed = makeStatus();

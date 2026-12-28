@@ -100,6 +100,26 @@ export function swipeAction(direction: SwipeDirection, distance: SwipeDistance, 
   }
 }
 
+/** Finger travel of a page swipe with real touches, as a fraction of the screen. */
+export const TOUCH_PAGE_TRAVEL = 0.6;
+
+/**
+ * A page flick for the Windows USB connection, where the finger really touches
+ * the end points: the same direction and duration through the middle of the
+ * screen, but clear of the edges. `swipeAction`'s long flick would start in the
+ * strip where iOS takes a swipe as "go Home" or "open Notification Centre".
+ */
+export function touchPageSwipe(swipe: SwipeAction, width: number, height: number): SwipeAction {
+  const dx = swipe.toX - swipe.fromX;
+  const dy = swipe.toY - swipe.fromY;
+  const vertical = Math.abs(dy) >= Math.abs(dx);
+  const half = ((vertical ? height : width) * TOUCH_PAGE_TRAVEL) / 2;
+  const sx = vertical ? 0 : Math.sign(dx) * half;
+  const sy = vertical ? Math.sign(dy) * half : 0;
+  const r = Math.round;
+  return { kind: 'swipe', fromX: r(width / 2 - sx), fromY: r(height / 2 - sy), toX: r(width / 2 + sx), toY: r(height / 2 + sy), durationMs: swipe.durationMs };
+}
+
 /**
  * The settle nudge that follows a page flick: SETTLE_NUDGE_PT through the
  * middle of the window in the flick's direction, at SETTLE_NUDGE_MS. It ends

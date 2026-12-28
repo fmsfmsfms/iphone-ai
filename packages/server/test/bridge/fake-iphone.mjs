@@ -2,7 +2,9 @@
 // about a real iPhone). One TCP server plays Apple's USB service, the phone's
 // lockdown service and WebDriverAgent. Written without the bridge's own plist
 // code so that a mistake there is not mirrored here. Every WebDriverAgent
-// request is recorded in `requests`.
+// request is recorded in `requests`, and what a finger or the keyboard would
+// have done in `input`. Input follows the rules in WebDriverAgent's source
+// (v16.15.3); how iOS reacts to it is not simulated.
 //
 //   node fake-iphone.mjs [port]     run it by hand (then set USBMUXD_SOCKET_ADDRESS)
 
@@ -78,9 +80,14 @@ export async function startFakeIPhone(options = {}) {
     frames: [40],
     screenshot: null, // overrides the image (Buffer)
     error: null, // WebDriverAgent error message for every request
+    /** 'silent': input is carried out but never answered; 'refuse': it fails with a message that quotes the request. */
+    inputAnswer: 'normal',
     ...options,
   };
   const requests = [];
+  /** What reached the simulated screen and keyboard, in order. */
+  const input = [];
+  const session = { id: null, count: 0, settings: {} };
   /** Ports the bridge connected to on the phone. */
   const ports = [];
 
@@ -93,7 +100,13 @@ export async function startFakeIPhone(options = {}) {
       res.end(JSON.stringify({ value, sessionId: null }));
     };
     if (state.error) return reply(500, { error: 'unknown error', message: state.error });
-    if (req.method !== 'GET') return reply(405, { error: 'unknown method', message: 'the simulated phone only reads' });
+    if (req.method === 'POST') {
+      let body = '';
+      req.on('data', (d) => (body += d));
+      req.on('end', () => post(path, body ? JSON.parse(body) : {}, reply));
+      return;
+    }
+    if (req.method !== 'GET') return reply(404, { error: 'unknown command', message: 'Unhandled endpoint' });
     if (path === '/wda/screen') return reply(200, { screenSize: state.size, statusBarSize: { width: 402, height: 62 }, scale: 3 });
     if (path === '/orientation') return reply(200, state.orientation);
     if (path === '/source') return reply(200, state.source);
@@ -104,6 +117,95 @@ export async function startFakeIPhone(options = {}) {
     }
     return reply(404, { error: 'unknown command', message: 'Unhandled endpoint' });
   });
+
+  function post(path, body, reply) {
+    const done = (events, ms) => {
+      input.push(...events);
+      if (state.inputAnswer !== 'silent') setTimeout(() => reply(200, null), ms);
+    };
+    if (path === '/wda/homescreen') return done([{ kind: 'home' }], 5);
+    if (path === '/session') {
+      if (!body.capabilities || typeof body.capabilities !== 'object') return reply(500, { error: 'session not created', message: "'capabilities' is mandatory to create a new session" });
+      const wanted = { ...body.capabilities.alwaysMatch, ...body.capabilities.firstMatch?.[0] };
+      if (wanted.bundleId || wanted.initialUrl) input.push({ kind: 'app', opened: wanted.bundleId ?? wanted.initialUrl });
+      session.count += 1;
+      session.id = `SESSION-${session.count}`;
+      session.settings = {};
+      return reply(200, { sessionId: session.id, capabilities: { device: 'iphone' } });
+    }
+    const [, id, command] = /^\/session\/([^/]+)(\/.+)$/.exec(path) ?? [];
+    if (!id) return reply(404, { error: 'unknown command', message: 'Unhandled endpoint' });
+    if (id !== session.id) return reply(404, { error: 'invalid session id', message: 'Session does not exist' });
+    if (command === '/appium/settings') return reply(200, Object.assign(session.settings, body.settings));
+    if (command === '/wda/element/0/keyboardInput') return done(body.keys.map((k) => ({ kind: 'key', ...k })), 5);
+    if (command === '/actions') {
+      try {
+        if (state.inputAnswer === 'refuse') throw new Error('refused');
+        const { events, ms } = perform(body.actions);
+        // Without the setting WebDriverAgent waits for animations to cool off.
+        return done(events, ms + (session.settings.animationCoolOffTimeout ?? 2) * 1000);
+      } catch (err) {
+        return reply(500, { error: 'unknown error', message: `${err.message} in ${JSON.stringify(body)}` });
+      }
+    }
+    return reply(404, { error: 'unknown command', message: 'Unhandled endpoint' });
+  }
+
+  /** FBW3CActionsSynthesizer: turns an action sequence into what the finger or keyboard does. */
+  function perform(sequences) {
+    const events = [];
+    let total = 0;
+    for (const { type, id, parameters, actions } of sequences) {
+      if (!id || !actions?.length) throw new Error('missing id or actions');
+      if (type === 'key') {
+        const special = { '\ue003': '\b', '\ue004': '\t', '\ue006': '\r' };
+        const open = [];
+        let text = '';
+        for (const item of actions) {
+          const value = [...new Intl.Segmenter().segment(item.value ?? '')][0]?.segment;
+          if (!value) throw new Error('Key value must be present');
+          if (item.type === 'keyDown') open.push(value);
+          else if (item.type === 'keyUp') {
+            if (open.pop() !== value) throw new Error('Key Up is not balanced');
+            text += special[value] ?? (/^[\ue000-\ue05d]/.test(value) ? '' : value);
+          } else throw new Error('unsupported key action');
+        }
+        if (open.length) throw new Error('Key Down must have a closing Key Up');
+        events.push({ kind: 'type', text });
+        total += (text.length / 60) * 1000;
+        continue;
+      }
+      if (type !== 'pointer' || parameters?.pointerType !== 'touch') throw new Error("Only pointer type 'touch' is supported");
+      let at = null;
+      let path = null;
+      let t = 0;
+      for (const item of actions) {
+        const ms = item.duration ?? 0;
+        if (!(ms >= 0)) throw new Error('Duration must be a valid positive number');
+        if (item.type === 'pointerMove') {
+          if (typeof item.x !== 'number' || typeof item.y !== 'number') throw new Error("Both 'x' and 'y' options should be set");
+          const { width, height } = state.size;
+          if (item.x < 0 || item.y < 0 || item.x >= width || item.y >= height) throw new Error('outside the screen');
+          at = { x: item.x, y: item.y };
+        } else if (item.type === 'pointerDown') {
+          if (!at || path) throw new Error('pointerDown must follow a pointerMove');
+          path = [];
+          t = 0;
+        } else if (item.type === 'pointerUp') {
+          if (!path) throw new Error('Pointer Up must not be the first action');
+          events.push({ kind: 'touch', path, ms: t });
+          path = null;
+          total += ms;
+          continue;
+        } else if (item.type !== 'pause') throw new Error('unsupported pointer action');
+        t += ms;
+        total += ms;
+        path?.push({ ...at, t });
+      }
+      if (path) throw new Error('the finger was never lifted');
+    }
+    return { events, ms: total };
+  }
 
   const sockets = new Set();
   const server = net.createServer((socket) => {
@@ -175,6 +277,8 @@ export async function startFakeIPhone(options = {}) {
   return {
     state,
     requests,
+    input,
+    session,
     ports,
     port,
     address: `127.0.0.1:${port}`,

@@ -22,18 +22,20 @@ Last full run: 2026-10-15, v0.8.0, with the official Node 22 toolchain (`source 
 
 ### Windows
 
-Run 2026-12-28, v0.11.2, on Windows 11 with Node 24.15.0 (not the bundled Node 22, which
+Run 2026-12-28, v0.12.0, on Windows 11 with Node 24.15.0 (not the bundled Node 22, which
 `package:mac` only fetches for macOS). MOCK only: these suites use a simulated iPhone
 (`test/bridge/fake-iphone.mjs`); the real one is under "Real device". The macOS suites above were
 not re-run for this version.
 
 | Suite | Result |
 |---|---|
-| Backend unit + integration (MOCK), incl. the USB bridge | 625 passed, 9 skipped |
+| Backend unit + integration (MOCK), incl. the USB bridge | 641 passed, 9 skipped |
 | UI unit (jsdom) | 342 passed |
 | Browser E2E (installed Chrome, `E2E_BROWSER_CHANNEL=chrome`) | 25 passed, in four parallel groups; one group's cleanup hit a locked temp folder, and passed when run again |
-| Built backend + bridge on a PC without Apple's USB driver | reports the missing driver and how to install it |
-| `pnpm dev` | starts, reloads on a source change, and Ctrl-C stops it; the mock received the stop both times |
+| Built backend + bridge, input on the simulated iPhone | with manual control off, a tap is refused and nothing arrives; with it on, tap and typing arrive; STOP after 1.3 s let 80 of 300 characters through, and input stayed refused |
+| Built backend + bridge, real iPhone plugged in (status only) | connected, view only, no input tools |
+| Built backend + bridge on a PC without Apple's USB driver (v0.11.0) | reports the missing driver and how to install it |
+| `pnpm dev` (v0.10.0) | starts, reloads on a source change, and Ctrl-C stops it; the mock received the stop both times |
 | Tauri shell (Rust) | does not compile on Windows yet |
 
 Backend suites cover: Mirroir text parsers (all output variants), the project-local

@@ -64,8 +64,10 @@ export type ControlOwner = 'none' | 'manual' | 'ai' | 'workflow';
 
 export interface McpServerInfo {
   state: McpServerState;
-  /** Windows only: the iPhone is reached over USB (view only) instead of through iPhone Mirroring. */
+  /** Windows only: the iPhone is reached over USB instead of through iPhone Mirroring. */
   usb?: boolean;
+  /** Windows only: input is off for this connection, whatever the settings say. */
+  viewOnly?: boolean;
   binaryPath: string;
   pid: number | null;
   version: string | null;
